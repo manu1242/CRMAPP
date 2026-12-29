@@ -44,8 +44,10 @@ import {
   Layers,
   Globe,
 } from 'lucide-react-native';
+import { usePermissions } from '../../../../authorization/hooks/usePermission';
 
 export default function ChannelPartnerListScreen() {
+  const { canCreate, canEdit } = usePermissions();
   const router = useRouter();
   const { isDark } = useTheme();
   const adminTheme = getAdminTheme(isDark);
@@ -250,6 +252,7 @@ export default function ChannelPartnerListScreen() {
         </View>
 
         {/* Onboard Button */}
+        {canCreate('ManageUsers/PartnerApproval') && (
         <TouchableOpacity
           onPress={() => router.push('/admin/teammanagement/channelpartner/createchannel')}
           style={{
@@ -263,6 +266,7 @@ export default function ChannelPartnerListScreen() {
         >
           <Plus size={20} color="#ffffff" />
         </TouchableOpacity>
+        )}
       </View>
 
       {/* Filters & Export Row */}
@@ -529,7 +533,7 @@ export default function ChannelPartnerListScreen() {
                   </View>
 
                   {/* Approve / Reject (web Channel Partner actions) */}
-                  {(partner.status === 'Pending' || !partner.status || partner.status === 'Rejected') && (
+                  {canEdit('ManageUsers/PartnerApproval') && (partner.status === 'Pending' || !partner.status || partner.status === 'Rejected') && (
                     <View style={{ flexDirection: 'row', gap: 8, marginBottom: 10 }}>
                       <TouchableOpacity
                         onPress={() => handlePartnerAction(partner, 'approve')}

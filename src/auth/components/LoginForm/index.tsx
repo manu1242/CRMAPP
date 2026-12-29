@@ -8,6 +8,8 @@ import RememberMe from '../RememberMe';
 
 import { useTheme } from '../../../contexts/ThemeContext';
 import { getAdminTheme } from '../../../theme/adminTheme';
+import { postLoginRoute } from '../../utils/postLoginRoute';
+import PasswordInput from '../PasswordInput';
 
 export default function LoginForm() {
   const router = useRouter();
@@ -62,16 +64,7 @@ export default function LoginForm() {
       router.replace('/select-workspace');
     } else if (result === 'success') {
       const user = useAuthStore.getState().user;
-      const role = user?.role?.trim()?.toLowerCase();
-      if (role === 'superadmin') {
-        router.replace('/superadmin/dashboard');
-      } else if (role === 'partner') {
-        router.replace('/admin/PartnerDashboard');
-      } else if (role === 'agent' || role === 'sales') {
-        router.replace({ pathname: '/admin/dashboard', params: { tab: 'sales' } } as any);
-      } else {
-        router.replace('/admin/dashboard');
-      }
+      router.replace(postLoginRoute(user) as any);
     }
     // 'error' is handled by the error state in the store (shows toast + inline error)
   };
@@ -103,24 +96,21 @@ export default function LoginForm() {
       />
 
       <Text style={{ fontSize: 14, fontWeight: '600', marginBottom: 6, color: theme.textSecondary }}>Password</Text>
-      <TextInput
-        style={{
+      <PasswordInput
+        containerStyle={{
           height: 48,
           borderWidth: 1,
           borderColor: theme.border,
           borderRadius: 10,
           paddingHorizontal: 12,
           marginBottom: 16,
-          fontSize: 16,
           backgroundColor: theme.cardBg,
-          color: theme.textPrimary,
         }}
         value={password}
         onChangeText={setPassword}
         placeholder="Enter password"
         placeholderTextColor={theme.textMuted}
-        keyboardAppearance={isDark ? 'dark' : 'light'}
-        secureTextEntry
+        style={{ fontSize: 16 }}
       />
 
       <RememberMe checked={rememberMe} onChange={setRememberMe} />

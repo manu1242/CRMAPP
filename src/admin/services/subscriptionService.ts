@@ -401,6 +401,119 @@ export interface GetCrmTransactionsResponse {
 }
 
 // --- SUBSCRIPTION SERVICE ---
+
+// ── My CRM Plan (web SaasSubscriptionController via Api/SaasPlanApiController) ──
+export interface SaasPlanSubscription {
+  subscriptionId: number;
+  planId: number;
+  planName: string;
+  billingCycle: string;
+  amount: number;
+  status: string;
+  startDate: string;
+  endDate: string;
+  formattedStartDate: string;
+  formattedEndDate: string;
+  fixedTermEndDate?: string | null;
+  isFixedTerm: boolean;
+  daysRemaining: number;
+  isTrial: boolean;
+  autoRenew: boolean;
+  autoRenewStatus: string;
+  autoRenewProvider?: string | null;
+}
+
+export interface SaasPlanOption {
+  planId: number;
+  planName: string;
+  description?: string | null;
+  billingMode: string;
+  isFixedTerm: boolean;
+  monthlyPrice: number;
+  yearlyPrice: number;
+  fixedTermYears?: number | null;
+  fixedTermUpfrontPrice?: number | null;
+  fixedTermAnnualInstallmentPrice?: number | null;
+  maxAgents: number;
+  maxPartners: number;
+  maxLeadsPerMonth: number;
+  supportLevel?: string;
+  isCurrentPlan: boolean;
+  isScheduledPlan: boolean;
+}
+
+export interface SaasPlanData {
+  tenantId: number;
+  currentSubscription: SaasPlanSubscription | null;
+  scheduledSubscription: SaasPlanSubscription | null;
+  lastExpiredSubscription: SaasPlanSubscription | null;
+  cancelledWithPendingRefund: number;
+  amountPaid: number | null;
+  remainingValue: number | null;
+  usage: { agentsUsed: number; maxAgents: number; partnersUsed: number; maxPartners: number; leadsUsedThisMonth: number; maxLeadsPerMonth: number };
+  features: Record<string, any> | null;
+  autoRenewAvailable: boolean;
+  availablePlans: SaasPlanOption[];
+  /** true when loaded from the older /subscriptions/my-crm-plan endpoint (server not updated yet) — view only */
+  legacy?: boolean;
+}
+
+export type SaasUpgradeType = 'existing' | 'immediate' | 'scheduled';
+
+
+// ── Partner self-service (web "My Plan / My Transactions / My Refunds", Api/PartnerPlanApiController) ──
+export interface PartnerPlanSubscription {
+  subscriptionId: number;
+  planId: number;
+  planName: string;
+  billingCycle: string;
+  amount: number;
+  status: string;
+  formattedStartDate: string;
+  formattedEndDate: string;
+  daysRemaining: number;
+  isTrial: boolean;
+}
+export interface PartnerPlanOption {
+  planId: number;
+  planName: string;
+  description?: string | null;
+  monthlyPrice: number;
+  yearlyPrice: number;
+  maxAgents: number;
+  maxLeadsPerMonth: number;
+  supportLevel?: string;
+  isCurrentPlan: boolean;
+  isScheduledPlan: boolean;
+}
+export interface PartnerPlanData {
+  partnerId: number;
+  currentSubscription: PartnerPlanSubscription | null;
+  scheduledSubscription: PartnerPlanSubscription | null;
+  cancelledWithPendingRefund: number;
+  limits: { maxAgents: number; maxLeadsPerMonth: number } | null;
+  availablePlans: PartnerPlanOption[];
+}
+/** Web PartnerTransactions row: Razorpay payment / refund — amount in paise, created_at in Unix seconds */
+export interface PartnerTransactionRow {
+  id: string;
+  amount: number;
+  status: string;
+  method: string;
+  created_at: number;
+  type: 'payment' | 'refund';
+}
+export interface PartnerRefundRow {
+  transactionId: number;
+  amount: number;
+  currency: string;
+  status: string;
+  transactionType: string;
+  planName?: string | null;
+  description?: string | null;
+  transactionDate: string;
+}
+
 export const subscriptionService = {
   // 1. Subscription Plans
   getPlans: async (params?: { search?: string; isActive?: boolean; planType?: string }): Promise<GetPlansResponse> => {
@@ -531,11 +644,13 @@ export const subscriptionService = {
   },
 
   cancelCrmTransaction: async (id: number | string): Promise<GenericApiResponse> => {
-    return await apiClient.post<GenericApiResponse>(`/api/v1/subscriptions/crm-transactions/${id}/cancel`);
+    // Web CancelTransaction (own company, pending / expired only)
+    return await apiClient.post<GenericApiResponse>(`/api/v1/saas-plan/transactions/${id}/cancel`, {});
   },
 
-  retryCrmTransaction: async (id: number | string): Promise<GenericApiResponse> => {
-    return await apiClient.post<GenericApiResponse>(`/api/v1/subscriptions/crm-transactions/${id}/retry`);
+  retryCrmTransaction: async (id: number | string): Promise<GenericApiResponse & { paymentUrl?: string }> => {
+    // Web RetryTransaction — returns { success, paymentUrl } (fresh order for failed / expired payments)
+    return await apiClient.post<GenericApiResponse & { paymentUrl?: string }>(`/api/v1/saas-plan/transactions/${id}/retry`, {});
   },
 
   // 7. Order & Payment
@@ -559,4 +674,110 @@ export const subscriptionService = {
   }): Promise<GenericApiResponse> => {
     return await apiClient.post<GenericApiResponse>(API_ENDPOINTS.SUBSCRIPTION_API.VERIFY_PAYMENT, payload);
   },
+  // ── My CRM Plan: web SaasSubscriptionController actions (Api/SaasPlanApiController) ──
+  /**
+   * My CRM Plan. Uses /api/v1/saas-plan (web MyPlan values). If that server endpoint is not deployed yet — a 404, or
+   * a web page returned instead of JSON — it falls back to the older /subscriptions/my-crm-plan so the screen still
+   * shows the plan (view only; plan changes need the updated server).
+   */
+  getSaasPlan: async (): Promise<{ success: boolean; message: string; data: SaasPlanData }> => {
+    try {
+      const res: any = await apiClient.get('/api/v1/saas-plan');
+      if (res && typeof res === 'object' && res.data && Array.isArray(res.data.availablePlans)) return res;
+    } catch (e: any) {
+      const status = e?.response?.status;
+      // Real errors (no access, session, server) are shown as they are
+      if (status && status !== 404 && status !== 405) throw e;
+    }
+    const legacy: any = await apiClient.get(API_ENDPOINTS.SUBSCRIPTION_API.MY_CRM_PLAN.GET);
+    const d = legacy?.data ?? {};
+    const cs = d.currentSubscription;
+    const u = d.usage ?? {};
+    return {
+      success: true,
+      message: legacy?.message ?? '',
+      data: {
+        tenantId: 0,
+        currentSubscription: cs
+          ? {
+              subscriptionId: 0,
+              planId: cs.planId,
+              planName: cs.planName,
+              billingCycle: cs.billingCycle,
+              amount: cs.amount,
+              status: cs.status,
+              startDate: cs.startDate,
+              endDate: cs.endDate,
+              formattedStartDate: cs.startDate,
+              formattedEndDate: cs.formattedEndDate ?? cs.endDate,
+              fixedTermEndDate: null,
+              isFixedTerm: false,
+              daysRemaining: cs.daysRemaining ?? 0,
+              isTrial: !!cs.isTrial,
+              autoRenew: !!cs.autoRenew,
+              autoRenewStatus: cs.autoRenewStatus ?? 'Off',
+              autoRenewProvider: cs.autoRenewProvider ?? null,
+            }
+          : null,
+        scheduledSubscription: null,
+        lastExpiredSubscription: null,
+        cancelledWithPendingRefund: 0,
+        amountPaid: cs?.amountPaid ?? null,
+        remainingValue: null,
+        usage: {
+          agentsUsed: u.agentsUsed ?? 0,
+          maxAgents: u.maxAgents ?? 0,
+          partnersUsed: u.partnersUsed ?? 0,
+          maxPartners: u.maxPartners ?? 0,
+          leadsUsedThisMonth: u.leadsUsedThisMonth ?? 0,
+          maxLeadsPerMonth: u.maxLeadsPerMonth ?? 0,
+        },
+        features: d.features ?? null,
+        autoRenewAvailable: false,
+        availablePlans: (d.availablePlans ?? []).map((p: any) => ({
+          planId: p.planId,
+          planName: p.planName,
+          description: null,
+          billingMode: 'Recurring',
+          isFixedTerm: false,
+          monthlyPrice: Number(p.monthlyPrice ?? 0),
+          yearlyPrice: Number(p.yearlyPrice ?? 0),
+          maxAgents: p.maxAgents ?? 0,
+          maxPartners: p.maxPartners ?? 0,
+          maxLeadsPerMonth: p.maxLeadsPerMonth ?? 0,
+          supportLevel: p.supportLevel,
+          isCurrentPlan: !!p.isCurrentPlan,
+          isScheduledPlan: false,
+        })),
+        legacy: true,
+      },
+    };
+  },
+  /** Web CalculateUpgrade — returns { success, insufficientAmount?, message?, calculation } */
+  calculateSaasUpgrade: async (payload: { newPlanId: number; billingCycle: string; upgradeType: SaasUpgradeType }) =>
+    apiClient.post<any>('/api/v1/saas-plan/calculate-upgrade', payload),
+  /** Web CreatePaymentLink (hosted pay page) — or SelectPlan's free activation when nothing is due */
+  createSaasPaymentLink: async (payload: { newPlanId: number; billingCycle: string; upgradeType: SaasUpgradeType }) =>
+    apiClient.post<any>('/api/v1/saas-plan/payment-link', payload),
+  disableSaasAutoRenew: async () => apiClient.post<any>('/api/v1/saas-plan/auto-renew/disable', {}),
+  cancelSaasPlan: async () => apiClient.post<any>('/api/v1/saas-plan/cancel', {}),
+  cancelScheduledSaasPlan: async (subscriptionId: number) =>
+    apiClient.post<any>('/api/v1/saas-plan/cancel-scheduled', { subscriptionId }),
+  // ── Partner self-service ──
+  getPartnerPlan: async () => apiClient.get<{ success: boolean; message: string; data: PartnerPlanData }>('/api/v1/partner-plan'),
+  calculatePartnerUpgrade: async (payload: { newPlanId: number; billingCycle: string; upgradeType: SaasUpgradeType }) =>
+    apiClient.post<any>('/api/v1/partner-plan/calculate', payload),
+  /** Server prices the change; returns { paymentLink, amount } or an activation result */
+  partnerCheckout: async (payload: { newPlanId: number; billingCycle: string; upgradeType: SaasUpgradeType }) =>
+    apiClient.post<any>('/api/v1/partner-plan/checkout', payload),
+  cancelPartnerPlan: async () => apiClient.post<any>('/api/v1/partner-plan/cancel', {}),
+  cancelScheduledPartnerPlan: async (subscriptionId: number) =>
+    apiClient.post<any>('/api/v1/partner-plan/cancel-scheduled', { subscriptionId }),
+  getPartnerTransactions: async (params?: { status?: string; method?: string; fromDate?: string; toDate?: string }) =>
+    apiClient.get<{ success: boolean; data: { items: PartnerTransactionRow[]; error?: string | null } }>('/api/v1/partner-plan/transactions', params),
+  getPartnerRefunds: async (params?: { status?: string; page?: number }) =>
+    apiClient.get<{ success: boolean; data: { items: PartnerRefundRow[]; totalRefundAmount?: number; totalCount?: number; totalPages?: number } }>(
+      '/api/v1/partner-plan/refunds',
+      params
+    ),
 };

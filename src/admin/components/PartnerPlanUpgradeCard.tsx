@@ -4,6 +4,11 @@ import { useRouter } from 'expo-router';
 import { ShieldAlert, Zap, ArrowLeft, ArrowUpRight } from 'lucide-react-native';
 import { useTheme } from '../../contexts/ThemeContext';
 import { getAdminTheme } from '../../theme/adminTheme';
+import { PLAN_PURCHASES_ENABLED } from '../../config/billing';
+
+// Store builds: no "upgrade / buy" calls to action (App Store 3.1.1 / Play payments) — keep only the plain fact.
+const withoutUpsell = (text: string) =>
+  PLAN_PURCHASES_ENABLED ? text : text.replace(/\s*Upgrade[^.]*\./g, '').trim();
 
 interface PartnerPlanUpgradeCardProps {
   title?: string;
@@ -35,7 +40,7 @@ export default function PartnerPlanUpgradeCard({
         <Text style={[styles.title, { color: adminTheme.textPrimary }]}>{title}</Text>
 
         <Text style={[styles.description, { color: adminTheme.textSecondary }]}>
-          {message}
+          {withoutUpsell(message)}
         </Text>
 
         <View style={styles.actionsRow}>
@@ -43,8 +48,8 @@ export default function PartnerPlanUpgradeCard({
             onPress={() => router.push('/admin/subscriptions/crmplans/MyCrmPlan' as any)}
             style={[styles.upgradeButton, { backgroundColor: '#10b981' }]}
           >
-            <Zap size={16} color="#ffffff" />
-            <Text style={styles.upgradeBtnText}>Upgrade Plan</Text>
+            {PLAN_PURCHASES_ENABLED && <Zap size={16} color="#ffffff" />}
+            <Text style={styles.upgradeBtnText}>{PLAN_PURCHASES_ENABLED ? 'Upgrade Plan' : 'View my plan'}</Text>
             <ArrowUpRight size={14} color="#ffffff" />
           </TouchableOpacity>
 

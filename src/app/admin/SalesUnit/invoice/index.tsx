@@ -4,7 +4,6 @@ import {
   Text,
   ScrollView,
   TouchableOpacity,
-  TextInput,
   ActivityIndicator,
   RefreshControl,
   StyleSheet,
@@ -13,12 +12,10 @@ import {
 } from 'react-native';
 import { useRouter, useLocalSearchParams } from 'expo-router';
 import {
-  Search,
   ChevronLeft,
   ChevronRight,
   FileText,
   Plus,
-  X,
   Building,
   User,
   IndianRupee,
@@ -32,6 +29,8 @@ import { getAdminTheme } from '../../../../theme/adminTheme';
 import { useInvoices } from '../../../../admin/hooks/useInvoices';
 import { useBottomNavSpacing } from '../../../../hooks/useBottomNavSpacing';
 import { downloadInvoicePdf } from '../../../../utils/pdfDownloadHelper';
+import { usePermissions } from '../../../../authorization/hooks/usePermission';
+import ScreenHeader from '../../../../admin/components/ScreenHeader';
 
 const STATUS_OPTIONS = ['All', 'Generated', 'Sent', 'Paid', 'Partial', 'Overdue', 'Cancelled'];
 const STATUS_PILLS_HEIGHT = 46;
@@ -67,6 +66,7 @@ function getStatusColor(status: string) {
 }
 
 export default function InvoicesPage() {
+  const { canCreate } = usePermissions();
   const router = useRouter();
   const { isDark } = useTheme();
   const theme = getAdminTheme(isDark);
@@ -96,6 +96,7 @@ export default function InvoicesPage() {
 
   const invoices = invoicesResponse?.data?.items ?? [];
   const totalPages = invoicesResponse?.data?.totalPages ?? 1;
+  const totalCount = invoicesResponse?.data?.totalCount ?? 0;
   const summary = invoicesResponse?.data?.summary;
 
   const scrollY = useRef(new Animated.Value(0)).current;
@@ -157,7 +158,7 @@ export default function InvoicesPage() {
 
   return (
     <View style={[styles.container, { backgroundColor: theme.primaryBg }]}>
-      {/* Sticky Top Header & Search Container */}
+      {/* Sticky top header (measured so the pills/metrics sit below it) */}
       <View
         onLayout={(e) => setStickyHeaderHeight(e.nativeEvent.layout.height)}
         style={{
@@ -165,36 +166,20 @@ export default function InvoicesPage() {
           zIndex: 10,
           borderBottomWidth: 1,
           borderBottomColor: theme.border,
-          paddingTop: 12,
-          paddingBottom: 8,
         }}>
-
-
-        {/* Search & Create Row */}
-        <View style={{ paddingHorizontal: 12, flexDirection: 'row', gap: 10, alignItems: 'center' }}>
-          <View style={[styles.searchBox, { flex: 1, backgroundColor: theme.secondaryBg, borderColor: theme.border }]}>
-            <Search size={16} color={theme.textSecondary} />
-            <TextInput
-              style={[styles.searchInput, { color: theme.textPrimary }]}
-              placeholder="Search invoices, bookings, clients..."
-              placeholderTextColor={theme.textMuted}
-              value={searchInput}
-              onChangeText={setSearchInput}
-              onSubmitEditing={handleSearchSubmit}
-            />
-            {searchInput ? (
-              <TouchableOpacity onPress={() => { setSearchInput(''); setSearchQuery(''); }}>
-                <X size={16} color={theme.textSecondary} />
-              </TouchableOpacity>
-            ) : null}
-          </View>
-          <TouchableOpacity
-            onPress={() => router.push('/admin/SalesUnit/invoice/GenerateInvoice' as any)}
-            style={[styles.createBtn, { backgroundColor: theme.brand }]}
-          >
-            <Plus size={16} color="#ffffff" />
-          </TouchableOpacity>
-        </View>
+        {/* Shared list header: back · title · + · search (tap → full-width search bar) */}
+        <ScreenHeader
+          title="Invoices"
+          subtitle={invoicesResponse ? `${totalCount} ${totalCount === 1 ? 'invoice' : 'invoices'}` : undefined}
+          actions={canCreate('Invoices') ? [{ key: 'add', icon: Plus, label: 'New invoice', primary: true, onPress: () => router.push('/admin/SalesUnit/invoice/GenerateInvoice' as any) }] : []}
+          search={{
+            value: searchInput,
+            onChangeText: setSearchInput,
+            onSubmit: handleSearchSubmit,
+            onClear: () => { setSearchInput(''); setSearchQuery(''); setPage(1); },
+            placeholder: 'Search invoices, bookings, clients...',
+          }}
+        />
       </View>
 
       {/* Animating Header (Status Pills + Metrics) */}

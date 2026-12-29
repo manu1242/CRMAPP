@@ -46,6 +46,8 @@ import {
 } from '../../../Services/attendanceService';
 import { DeviceNotificationService } from '../../../Services/DeviceNotificationService';
 import { useBottomNavSpacing } from '../../../hooks/useBottomNavSpacing';
+import LogoutReasonModal from '../../../admin/components/attendance/LogoutReasonModal';
+import LeaveRequestsSection from '../../../admin/components/attendance/LeaveRequestsSection';
 
 const WEEKDAYS = ['SUN', 'MON', 'TUE', 'WED', 'THU', 'FRI', 'SAT'];
 
@@ -95,6 +97,7 @@ export default function AgentCalender() {
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [actionLoading, setActionLoading] = useState(false);
+  const [showLogoutReason, setShowLogoutReason] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   const [calendarData, setCalendarData] = useState<CalendarData | null>(null);
@@ -287,18 +290,23 @@ export default function AgentCalender() {
     }
   };
 
-  // Clock In / Clock Out Action
-  const handleClockToggle = async () => {
-    if (!calendarData) return;
+  // Clock In / Clock Out Action. The server needs a reason to clock out, so that asks for one first.
+  const handleClockToggle = async (logoutReason?: string) => {
+    if (!calendarData || actionLoading) return;
     const hasActive = calendarData.headerStats?.hasActiveSession;
+    if (hasActive && !logoutReason) {
+      setShowLogoutReason(true);
+      return;
+    }
     const attendanceId = calendarData.headerStats?.todayAttendanceId;
 
     setActionLoading(true);
     try {
       if (hasActive) {
         // Clock Out
-        const res = await attendanceService.logout({ attendanceId });
+        const res = await attendanceService.logout({ attendanceId, reason: logoutReason ?? '' });
         if (res.success) {
+          setShowLogoutReason(false);
           Toast.show({
             type: 'success',
             text1: 'Clock Out Successful',
@@ -336,8 +344,8 @@ export default function AgentCalender() {
     } catch (err: any) {
       Toast.show({
         type: 'error',
-        text1: 'Session Action Error',
-        text2: err.message || 'An error occurred during clock-in/out',
+        text1: hasActive ? 'Clock Out Failed' : 'Clock In Failed',
+        text2: err?.response?.data?.message || err.message || 'An error occurred during clock-in/out',
       });
     } finally {
       setActionLoading(false);
@@ -375,7 +383,7 @@ export default function AgentCalender() {
         Alert.alert('Submission Failed', res.message || 'Unable to submit correction request');
       }
     } catch (err: any) {
-      Alert.alert('Error', err.message || 'Failed to submit correction request');
+      Alert.alert('Error', err?.response?.data?.message || err.message || 'Failed to submit correction request');
     } finally {
       setActionLoading(false);
     }
@@ -406,7 +414,7 @@ export default function AgentCalender() {
         Alert.alert('Approval Failed', res.message || 'Unable to approve request');
       }
     } catch (err: any) {
-      Alert.alert('Error', err.message || 'Error approving correction request');
+      Alert.alert('Error', err?.response?.data?.message || err.message || 'Error approving correction request');
     } finally {
       setActionLoading(false);
     }
@@ -550,6 +558,9 @@ export default function AgentCalender() {
     }
     return [];
   }, [intervalsData, selectedDay, calendarData?.todayIntervals]);
+
+  /** The server refuses a clock-in on approved leave, so the button is not offered (same as the web). */
+  const onLeaveToday = !!selectedDay?.isToday && !!intervalsData?.approvedLeave;
 
   const isTodayActive = headerStats?.hasActiveSession;
 
@@ -1048,7 +1059,7 @@ export default function AgentCalender() {
               <View style={styles.actionButtonsWrap}>
                 {isTodayActive ? (
                   <TouchableOpacity
-                    onPress={handleClockToggle}
+                    onPress={() => handleClockToggle()}
                     disabled={actionLoading}
                     style={[styles.webActionButton, { backgroundColor: '#ef4444' }]}
                   >
@@ -1061,9 +1072,13 @@ export default function AgentCalender() {
                       </>
                     )}
                   </TouchableOpacity>
+                ) : onLeaveToday ? (
+                  <Text style={[styles.emptyIntervalsText, { color: adminTheme.textSecondary }]}>
+                    Approved leave is recorded for today.
+                  </Text>
                 ) : (
                   <TouchableOpacity
-                    onPress={handleClockToggle}
+                    onPress={() => handleClockToggle()}
                     disabled={actionLoading}
                     style={[styles.webActionButton, { backgroundColor: '#10b981' }]}
                   >
@@ -1105,20 +1120,26 @@ export default function AgentCalender() {
               </Text>
 
               {/* Green LOGIN Button Matching Web Screenshot 2 */}
-              <TouchableOpacity
-                onPress={handleClockToggle}
-                disabled={actionLoading}
-                style={[styles.webLoginBtn, { backgroundColor: '#10b981' }]}
-              >
-                {actionLoading ? (
-                  <ActivityIndicator size="small" color="#ffffff" />
-                ) : (
-                  <>
-                    <LogIn size={18} color="#ffffff" />
-                    <Text style={styles.webLoginBtnText}>LOGIN</Text>
-                  </>
-                )}
-              </TouchableOpacity>
+              {onLeaveToday ? (
+                <Text style={[styles.emptyIntervalsText, { color: adminTheme.textSecondary }]}>
+                  Approved leave is recorded for today.
+                </Text>
+              ) : (
+                <TouchableOpacity
+                  onPress={() => handleClockToggle()}
+                  disabled={actionLoading}
+                  style={[styles.webLoginBtn, { backgroundColor: '#10b981' }]}
+                >
+                  {actionLoading ? (
+                    <ActivityIndicator size="small" color="#ffffff" />
+                  ) : (
+                    <>
+                      <LogIn size={18} color="#ffffff" />
+                      <Text style={styles.webLoginBtnText}>LOGIN</Text>
+                    </>
+                  )}
+                </TouchableOpacity>
+              )}
             </View>
           )}
         </View>
@@ -1189,6 +1210,9 @@ export default function AgentCalender() {
             </View>
           )}
 
+        {/* 7b. Leave Requests + Pending Leave Reviews (web Calendar parity) */}
+        <LeaveRequestsSection t={adminTheme} data={calendarData} onChanged={() => fetchCalendarData(true)} />
+
         {/* 8. Footer Info Note */}
         <View style={styles.footerNote}>
           <Text style={[styles.footerText, { color: adminTheme.textMuted }]}>
@@ -1198,6 +1222,14 @@ export default function AgentCalender() {
       </ScrollView>
 
       {/* ═══ MODALS ═══ */}
+
+      <LogoutReasonModal
+        t={adminTheme}
+        visible={showLogoutReason}
+        busy={actionLoading}
+        onCancel={() => setShowLogoutReason(false)}
+        onSubmit={(reason) => handleClockToggle(reason)}
+      />
 
       {/* Modal 1: Select Agent Dropdown Combobox */}
       <Modal visible={showAgentPicker} transparent animationType="slide">

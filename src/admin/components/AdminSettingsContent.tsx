@@ -49,6 +49,7 @@ export default function AdminSettingsContent() {
 
   // Guard: Settings is purely for Admin
   React.useEffect(() => {
+    if (!useAuthStore.getState().isAuthenticated) return; // logged out: AuthGuard handles routing
     if (!isAdmin) {
       if (isPartner && hasPartnerPlanEligibility) {
         router.replace('/admin/PartnerDashboard');
@@ -107,7 +108,7 @@ export default function AdminSettingsContent() {
       {
         title: 'Settings',
         items: [
-          { title: 'Company Information', icon: Settings, desc: 'General app settings and configurations', route: '/admin/settings/systemsettings/setting', color: '#3b82f6' },
+          { title: 'System Settings', icon: Settings, desc: 'Company details, billing rules and document numbering', route: '/admin/settings/company', color: '#3b82f6' },
           { title: 'Email Settings', icon: Mail, desc: 'Configure SMTP, mail server, and templates', route: '/admin/settings/emailconfig/EmailConfig', color: '#eab308' },
           // { title: 'User Impersonation', icon: UserCheck, desc: 'Login as any user to test permissions and experience', route: '/admin/usemanagement/ManageUsers', color: '#8b5cf6' },
         ],

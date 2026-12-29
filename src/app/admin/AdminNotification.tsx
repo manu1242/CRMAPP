@@ -41,7 +41,7 @@ import { useAdminNotificationsQuery, NOTIFICATION_KEYS } from '../../admin/hooks
 import { NotificationItem, TodayTaskItem } from '../../authorization/models/Notification';
 import { useBottomNavSpacing } from '../../hooks/useBottomNavSpacing';
 import { triggerHaptic } from '../../utils/haptics';
-import { resolveNotificationRoute, navigateToNotification } from '../../utils/notificationNavigator';
+import { hasNotificationDestination, navigateToNotification } from '../../utils/notificationNavigator';
 
 export default function AdminNotificationScreen() {
     const { width: SCREEN_WIDTH } = useWindowDimensions();
@@ -268,6 +268,15 @@ export default function AdminNotificationScreen() {
                             </Text>
                         </TouchableOpacity>
                     )}
+                    <TouchableOpacity
+                        onPress={() => router.push('/admin/settings/notifications' as any)}
+                        hitSlop={10}
+                        style={{ padding: 6 }}
+                        accessibilityRole="button"
+                        accessibilityLabel="Notification settings"
+                    >
+                        <Settings size={18} color={adminTheme.textSecondary} />
+                    </TouchableOpacity>
                 </View>
             </View>
 
@@ -596,7 +605,7 @@ export default function AdminNotificationScreen() {
                                                             {item.createdOnFormatted || (item.createdOn ? new Date(item.createdOn).toLocaleString() : '')}
                                                         </Text>
                                                     </View>
-                                                    {Boolean(resolveNotificationRoute(item)) && (
+                                                    {hasNotificationDestination(item) && (
                                                         <View style={{ flexDirection: 'row', alignItems: 'center', gap: 2 }}>
                                                             <Text style={{ fontSize: 10, color: adminTheme.brand, fontWeight: '600' }}>View Details</Text>
                                                             <ChevronRight size={10} color={adminTheme.brand} />

@@ -17,7 +17,6 @@ import { getAdminTheme } from '../../../theme/adminTheme';
 import { Agent as AgentType } from '../../../admin/models/AgentTypes';
 import { exportToExcel, exportToCSV } from '../../../Services/exportService';
 import {
-  Search,
   Plus,
   Edit2,
   Trash2,
@@ -27,23 +26,24 @@ import {
   Phone,
   MapPin,
   FileText,
-  ArrowLeft,
-  CheckCircle2,
-  XCircle,
-  AlertCircle,
   FileSpreadsheet,
   Users,
-  ChevronDown,
   Check,
   X,
   TrendingUp,
+  Filter,
 } from 'lucide-react-native';
+import ScreenHeader from '../../../admin/components/ScreenHeader';
+import FilterSheet from '../../../admin/components/FilterSheet';
+import { DATE_PRESET_OPTIONS, DatePreset, presetToRange } from '../../../utils/dateRangePresets';
 
 import { useAgents, useDeleteAgent, useApproveAgent, useRejectAgent } from '../../../admin/hooks/useAgents';
 import Toast from 'react-native-toast-message';
 import { useBottomNavSpacing } from '../../../hooks/useBottomNavSpacing';
+import { usePermissions } from '../../../authorization/hooks/usePermission';
 
 export default function AgentListScreen() {
+  const { canCreate, canEdit, canDelete } = usePermissions();
   const router = useRouter();
   const { isDark } = useTheme();
   const adminTheme = getAdminTheme(isDark);
@@ -53,8 +53,8 @@ export default function AgentListScreen() {
   const [debouncedSearch, setDebouncedSearch] = useState('');
   const [status, setStatus] = useState<'All' | 'Pending' | 'Approved' | 'Rejected'>('All');
   const [type, setType] = useState<'All' | 'Salary' | 'Hybrid' | 'Commission'>('All');
-  const [typeDropdownOpen, setTypeDropdownOpen] = useState(false);
-  const [statusDropdownOpen, setStatusDropdownOpen] = useState(false);
+  const [datePreset, setDatePreset] = useState<DatePreset>('all');
+  const [filterOpen, setFilterOpen] = useState(false);
 
   // Pagination states
   const [page, setPage] = useState(1);
@@ -86,6 +86,9 @@ export default function AgentListScreen() {
     search: debouncedSearch.trim() || undefined,
     status: status !== 'All' ? status : undefined,
     type: type !== 'All' ? type : undefined,
+    // Web Agent List From / To date (created on)
+    fromDate: presetToRange(datePreset).from,
+    toDate: presetToRange(datePreset).to,
   };
 
   const { data, isLoading, isRefetching, refetch, isStale } = useAgents(queryParams);
@@ -247,291 +250,86 @@ export default function AgentListScreen() {
     });
   };
 
-  const getStatusConfig = (statusStr: string) => {
-    switch (statusStr.toLowerCase()) {
+  const statusDot = (s: string) => {
+    switch (s.toLowerCase()) {
       case 'approved':
-        return { bg: '#10b98115', color: '#10b981', icon: CheckCircle2 };
+        return '#10b981';
       case 'rejected':
-        return { bg: '#ef444415', color: '#ef4444', icon: XCircle };
+        return '#ef4444';
       default:
-        return { bg: '#eab30815', color: '#eab308', icon: AlertCircle };
+        return '#f59e0b';
     }
+  };
+
+  const activeFilterCount = (status !== 'All' ? 1 : 0) + (type !== 'All' ? 1 : 0) + (datePreset !== 'all' ? 1 : 0);
+  const resetFilters = () => {
+    setStatus('All');
+    setType('All');
+    setDatePreset('all');
+    setPage(1);
+  };
+
+  const ghostBtn = {
+    flexDirection: 'row' as const,
+    alignItems: 'center' as const,
+    gap: 5,
+    height: 34,
+    paddingHorizontal: 12,
+    borderRadius: 10,
+    borderWidth: 1,
+    borderColor: borderCol,
+    backgroundColor: cardBg,
   };
 
   return (
     <View style={{ flex: 1, backgroundColor: bgColor }}>
-      {/* Search & Onboard Row */}
-      <View style={{
-        flexDirection: 'row',
-        gap: 10,
-        alignItems: 'center',
-        paddingHorizontal: 16,
-        paddingTop: 16,
-        paddingBottom: 12,
-        backgroundColor: cardBg,
-        borderBottomWidth: 1,
-        borderBottomColor: borderCol
-      }}>
-        {/* Back Button */}
-        <TouchableOpacity
-          onPress={() => router.back()}
-          style={{
-            width: 38,
-            height: 38,
-            borderRadius: 19,
-            backgroundColor: inputBg,
-            alignItems: 'center',
-            justifyContent: 'center',
-            borderWidth: 1,
-            borderColor: borderCol,
-          }}
-          accessibilityLabel="Go Back"
-        >
-          <ArrowLeft size={18} color={textColor} />
-        </TouchableOpacity>
+      {/* Shared list header: back · title · + · filter · search · ⋮ */}
+      <ScreenHeader
+        title="Agent List"
+        subtitle={data ? `${totalCount} ${totalCount === 1 ? 'agent' : 'agents'}` : 'Manage and approve agent onboarding'}
+        actions={[
+          ...(canCreate('Agent')
+            ? [{ key: 'add', icon: Plus, label: 'Onboard agent', primary: true, onPress: () => router.push('/admin/teammanagement/CreateAgent') }]
+            : []),
+          { key: 'filter', icon: Filter, label: 'Filters', onPress: () => setFilterOpen(true), active: activeFilterCount > 0, badge: activeFilterCount || undefined },
+        ]}
+        search={{ value: search, onChangeText: setSearch, placeholder: 'Search name, email, phone...' }}
+        menu={[
+          { key: 'tracking', label: 'Agent Lead Tracking', icon: TrendingUp, onPress: () => router.push('/admin/teammanagement/AgentLeadTracking') },
+          { key: 'excel', label: 'Export Excel (.xlsx)', icon: FileSpreadsheet, onPress: handleExportExcel },
+          { key: 'csv', label: 'Export CSV (.csv)', icon: FileText, onPress: handleExportCSV },
+        ]}
+      />
 
-        {/* Search */}
-        <View style={{
-          flex: 1,
-          height: 40,
-          borderRadius: 20,
-          borderWidth: 1,
-          borderColor: borderCol,
-          paddingHorizontal: 16,
-          flexDirection: 'row',
-          alignItems: 'center',
-          backgroundColor: bgColor
-        }}>
-          <Search size={16} color={subTextColor} style={{ marginRight: 8 }} />
-          <TextInput
-            style={{ flex: 1, color: textColor, fontSize: 13, padding: 0 }}
-            placeholder="Search by name, email, phone..."
-            placeholderTextColor={subTextColor}
-            value={search}
-            onChangeText={setSearch}
-          />
-        </View>
-
-        {/* Lead Tracking Button */}
-        <TouchableOpacity
-          onPress={() => router.push('/admin/teammanagement/AgentLeadTracking')}
-          style={{
-            backgroundColor: isDark ? 'rgba(16, 185, 129, 0.15)' : '#ecfdf5',
-            borderColor: brandColor,
-            borderWidth: 1,
-            height: 40,
-            paddingHorizontal: 10,
-            borderRadius: 20,
-            flexDirection: 'row',
-            alignItems: 'center',
-            justifyContent: 'center',
-            gap: 4,
-          }}
-          accessibilityLabel="Agent Lead Tracking"
-        >
-          <TrendingUp size={15} color={brandColor} />
-          <Text style={{ fontSize: 11, fontWeight: '700', color: brandColor }}>Tracking</Text>
-        </TouchableOpacity>
-
-        {/* Onboard Button */}
-        <TouchableOpacity
-          onPress={() => router.push('/admin/teammanagement/CreateAgent')}
-          style={{
-            backgroundColor: brandColor,
-            width: 40,
-            height: 40,
-            borderRadius: 20,
-            alignItems: 'center',
-            justifyContent: 'center',
-          }}
-        >
-          <Plus size={20} color="#ffffff" />
-        </TouchableOpacity>
-      </View>
-
-      {/* Filters & Export Row */}
-      <View style={{
-        paddingHorizontal: 16,
-        paddingBottom: 12,
-        paddingTop: 12,
-        backgroundColor: cardBg,
-        borderBottomWidth: 1,
-        borderBottomColor: borderCol,
-        flexDirection: 'row',
-        justifyContent: 'space-between',
-        alignItems: 'center',
-        zIndex: 50
-      }}>
-        {/* Export Buttons */}
-        <View style={{ flexDirection: 'row', gap: 6 }}>
-          <TouchableOpacity
-            onPress={handleExportCSV}
-            style={{
-              flexDirection: 'row',
-              alignItems: 'center',
-              backgroundColor: inputBg,
-              paddingHorizontal: 10,
-              paddingVertical: 6,
-              borderRadius: 12,
-              gap: 4
-            }}
-          >
-            <FileSpreadsheet size={12} color={brandColor} />
-            <Text style={{ fontSize: 10, fontWeight: '600', color: textColor }}>CSV</Text>
-          </TouchableOpacity>
-
-          <TouchableOpacity
-            onPress={handleExportExcel}
-            style={{
-              flexDirection: 'row',
-              alignItems: 'center',
-              backgroundColor: inputBg,
-              paddingHorizontal: 10,
-              paddingVertical: 6,
-              borderRadius: 12,
-              gap: 4
-            }}
-          >
-            <FileSpreadsheet size={12} color="#10b981" />
-            <Text style={{ fontSize: 10, fontWeight: '600', color: textColor }}>Excel</Text>
-          </TouchableOpacity>
-        </View>
-
-        {/* Select Filters */}
-        <View style={{ flexDirection: 'row', flex: 1, gap: 8, marginLeft: 12 }}>
-          {/* Type Dropdown */}
-          <View style={{ flex: 1, position: 'relative' }}>
-            <TouchableOpacity
-              onPress={() => {
-                setTypeDropdownOpen(!typeDropdownOpen);
-                setStatusDropdownOpen(false);
-              }}
-              style={{
-                height: 38,
-                borderRadius: 10,
-                borderWidth: 1,
-                borderColor: borderCol,
-                paddingHorizontal: 12,
-                flexDirection: 'row',
-                alignItems: 'center',
-                justifyContent: 'space-between',
-                backgroundColor: bgColor
-              }}
-            >
-              <Text style={{ color: textColor, fontSize: 12, fontWeight: '600' }} numberOfLines={1}>
-                Type: {type}
-              </Text>
-              <ChevronDown size={14} color={subTextColor} />
-            </TouchableOpacity>
-
-            {typeDropdownOpen && (
-              <View style={{
-                position: 'absolute',
-                top: 42,
-                left: 0,
-                right: 0,
-                backgroundColor: cardBg,
-                borderWidth: 1,
-                borderColor: borderCol,
-                borderRadius: 10,
-                paddingVertical: 4,
-                shadowColor: '#000',
-                shadowOpacity: 0.15,
-                shadowRadius: 6,
-                elevation: 5,
-                zIndex: 100
-              }}>
-                {(['All', 'Salary', 'Hybrid', 'Commission'] as const).map((t) => (
-                  <TouchableOpacity
-                    key={t}
-                    onPress={() => {
-                      setType(t);
-                      setTypeDropdownOpen(false);
-                    }}
-                    style={{
-                      paddingVertical: 10,
-                      paddingHorizontal: 12,
-                      backgroundColor: type === t ? borderCol : 'transparent',
-                      flexDirection: 'row',
-                      justifyContent: 'space-between',
-                      alignItems: 'center'
-                    }}
-                  >
-                    <Text style={{ fontSize: 12, color: textColor }}>{t}</Text>
-                    {type === t && <Check size={12} color={brandColor} />}
-                  </TouchableOpacity>
-                ))}
-              </View>
-            )}
-          </View>
-
-          {/* Status Dropdown */}
-          <View style={{ flex: 1, position: 'relative' }}>
-            <TouchableOpacity
-              onPress={() => {
-                setStatusDropdownOpen(!statusDropdownOpen);
-                setTypeDropdownOpen(false);
-              }}
-              style={{
-                height: 38,
-                borderRadius: 10,
-                borderWidth: 1,
-                borderColor: borderCol,
-                paddingHorizontal: 12,
-                flexDirection: 'row',
-                alignItems: 'center',
-                justifyContent: 'space-between',
-                backgroundColor: bgColor
-              }}
-            >
-              <Text style={{ color: textColor, fontSize: 12, fontWeight: '600' }} numberOfLines={1}>
-                Status: {status}
-              </Text>
-              <ChevronDown size={14} color={subTextColor} />
-            </TouchableOpacity>
-
-            {statusDropdownOpen && (
-              <View style={{
-                position: 'absolute',
-                top: 42,
-                left: 0,
-                right: 0,
-                backgroundColor: cardBg,
-                borderWidth: 1,
-                borderColor: borderCol,
-                borderRadius: 10,
-                paddingVertical: 4,
-                shadowColor: '#000',
-                shadowOpacity: 0.15,
-                shadowRadius: 6,
-                elevation: 5,
-                zIndex: 100
-              }}>
-                {(['All', 'Pending', 'Approved', 'Rejected'] as const).map((s) => (
-                  <TouchableOpacity
-                    key={s}
-                    onPress={() => {
-                      setStatus(s);
-                      setStatusDropdownOpen(false);
-                    }}
-                    style={{
-                      paddingVertical: 10,
-                      paddingHorizontal: 12,
-                      backgroundColor: status === s ? borderCol : 'transparent',
-                      flexDirection: 'row',
-                      justifyContent: 'space-between',
-                      alignItems: 'center'
-                    }}
-                  >
-                    <Text style={{ fontSize: 12, color: textColor }}>{s}</Text>
-                    {status === s && <Check size={12} color={brandColor} />}
-                  </TouchableOpacity>
-                ))}
-              </View>
-            )}
-          </View>
-        </View>
-      </View>
+      <FilterSheet
+        visible={filterOpen}
+        onClose={() => setFilterOpen(false)}
+        canReset={activeFilterCount > 0}
+        onReset={() => { resetFilters(); setFilterOpen(false); }}
+        sections={[
+          {
+            key: 'status',
+            title: 'Status',
+            options: ['All', 'Pending', 'Approved', 'Rejected'].map((s) => ({ value: s, label: s })),
+            selected: status,
+            onSelect: (v) => { setStatus(v as typeof status); setPage(1); },
+          },
+          {
+            key: 'type',
+            title: 'Agent type',
+            options: ['All', 'Salary', 'Commission', 'Hybrid'].map((s) => ({ value: s, label: s })),
+            selected: type,
+            onSelect: (v) => { setType(v as typeof type); setPage(1); },
+          },
+          {
+            key: 'date',
+            title: 'Created date',
+            options: DATE_PRESET_OPTIONS,
+            selected: datePreset,
+            onSelect: (v) => { setDatePreset(v as DatePreset); setPage(1); },
+          },
+        ]}
+      />
 
       {/* Agents List content */}
       {isLoading && !isRefetching ? (
@@ -542,277 +340,158 @@ export default function AgentListScreen() {
       ) : (
         <ScrollView
           style={{ flex: 1 }}
-          contentContainerStyle={{ padding: 16, paddingBottom: bottomSpacing, flexGrow: 1, gap: 12 }}
+          contentContainerStyle={{ paddingHorizontal: 16, paddingTop: 4, paddingBottom: bottomSpacing, flexGrow: 1, gap: 12 }}
           refreshControl={<RefreshControl refreshing={isRefetching} onRefresh={refetch} colors={[brandColor]} />}
           showsVerticalScrollIndicator={false}
         >
-          {/* Header (web: "Agent List" banner + TOTAL / PENDING / APPROVED / REJECTED) */}
-          <View style={{ paddingHorizontal: 4 }}>
-            <Text style={{ fontSize: 14, fontWeight: '700', color: textColor }}>Agent List</Text>
-            <Text style={{ fontSize: 11, color: subTextColor, marginTop: 2 }}>Manage and approve agent onboarding requests</Text>
-          </View>
+          {/* Web "Agent List" banner stats: TOTAL / PENDING / APPROVED / REJECTED (follow the filters) */}
           <View style={{ flexDirection: 'row', gap: 8 }}>
             {[
-              { label: 'TOTAL', value: stats?.total ?? totalCount, color: brandColor },
-              { label: 'PENDING', value: stats?.pending ?? 0, color: '#f59e0b' },
-              { label: 'APPROVED', value: stats?.approved ?? 0, color: '#10b981' },
-              { label: 'REJECTED', value: stats?.rejected ?? 0, color: '#ef4444' },
+              { label: 'TOTAL', value: stats?.total ?? totalCount },
+              { label: 'PENDING', value: stats?.pending ?? 0 },
+              { label: 'APPROVED', value: stats?.approved ?? 0 },
+              { label: 'REJECTED', value: stats?.rejected ?? 0 },
             ].map((st) => (
               <View
                 key={st.label}
-                style={{ flex: 1, alignItems: 'center', paddingVertical: 10, borderRadius: 12, borderWidth: 1, borderColor: borderCol, backgroundColor: cardBg }}
+                style={{ flex: 1, alignItems: 'center', paddingVertical: 12, borderRadius: 14, borderWidth: 1, borderColor: borderCol, backgroundColor: cardBg }}
               >
-                <Text style={{ fontSize: 16, fontWeight: '800', color: st.color }}>{st.value}</Text>
-                <Text style={{ fontSize: 9, fontWeight: '700', color: subTextColor, marginTop: 2 }}>{st.label}</Text>
+                <Text style={{ fontSize: 17, fontWeight: '800', color: textColor }}>{st.value}</Text>
+                <Text style={{ fontSize: 9, fontWeight: '700', color: subTextColor, marginTop: 3, letterSpacing: 0.3 }}>{st.label}</Text>
               </View>
             ))}
           </View>
 
           {agents.length === 0 ? (
-            <View style={{ backgroundColor: cardBg, borderRadius: 16, borderWidth: 1, borderColor: borderCol, padding: 32, alignItems: 'center', justifyContent: 'center', marginTop: 12 }}>
+            <View style={{ backgroundColor: cardBg, borderRadius: 16, borderWidth: 1, borderColor: borderCol, padding: 32, alignItems: 'center', justifyContent: 'center' }}>
               <Users size={32} color={subTextColor} style={{ marginBottom: 12 }} />
-              <Text style={{ color: textColor, fontWeight: '600', fontSize: 14 }}>No Agents Found</Text>
-              <Text style={{ color: subTextColor, fontSize: 11, textAlign: 'center', marginTop: 4 }}>
-                Try adjusting your search query or filters.
+              <Text style={{ color: textColor, fontWeight: '700', fontSize: 14 }}>No agents found</Text>
+              <Text style={{ color: subTextColor, fontSize: 12, textAlign: 'center', marginTop: 4 }}>
+                Try adjusting your search or filters.
               </Text>
             </View>
           ) : (
             agents.map((agent) => {
-              const statusConfig = getStatusConfig(agent.status);
-              const StatusIcon = statusConfig.icon;
+              const s = agent.status || 'Pending';
+              const canApprove = canEdit('Agent') && (s.toLowerCase() === 'pending' || s.toLowerCase() === 'rejected');
+              const canReject = canEdit('Agent') && s.toLowerCase() === 'pending';
+              const hasActions = canApprove || canReject || canEdit('Agent') || canDelete('Agent');
               return (
-                <View key={agent.agentId} style={{ backgroundColor: cardBg, borderRadius: 16, borderWidth: 1, borderColor: borderCol, padding: 16 }}>
-                  <TouchableOpacity onPress={() => router.push(`/admin/teammanagement/AgentDetails?id=${agent.agentId}`)}>
-                    {/* Row 1: Profile Circular Initials & Status */}
-                    <View style={{ flexDirection: 'row', gap: 12, alignItems: 'center', marginBottom: 12 }}>
-                      <View style={{
-                        width: 40,
-                        height: 40,
-                        borderRadius: 20,
-                        backgroundColor: `${brandColor}15`,
-                        alignItems: 'center',
-                        justifyContent: 'center',
-                        borderWidth: 1,
-                        borderColor: `${brandColor}30`
-                      }}>
-                        <Text style={{ fontSize: 14, fontWeight: '700', color: brandColor }}>
-                          {agent.fullName.charAt(0).toUpperCase()}
+                <View key={agent.agentId} style={{ backgroundColor: cardBg, borderRadius: 16, borderWidth: 1, borderColor: borderCol, padding: 14 }}>
+                  <TouchableOpacity activeOpacity={0.8} onPress={() => router.push(`/admin/teammanagement/AgentDetails?id=${agent.agentId}`)}>
+                    {/* Name · type · status */}
+                    <View style={{ flexDirection: 'row', gap: 12, alignItems: 'center' }}>
+                      <View style={{ width: 42, height: 42, borderRadius: 21, backgroundColor: inputBg, alignItems: 'center', justifyContent: 'center' }}>
+                        <Text style={{ fontSize: 15, fontWeight: '800', color: textColor }}>
+                          {(agent.fullName || '?').charAt(0).toUpperCase()}
                         </Text>
                       </View>
-
                       <View style={{ flex: 1 }}>
-                        <Text style={{ fontSize: 14, fontWeight: '700', color: textColor }}>{agent.fullName}</Text>
-                        <Text style={{ fontSize: 10, fontWeight: '600', color: brandColor, marginTop: 2 }}>{agent.agentType} Agent</Text>
+                        <Text style={{ fontSize: 15, fontWeight: '700', color: textColor }} numberOfLines={1}>{agent.fullName}</Text>
+                        <Text style={{ fontSize: 12, color: subTextColor, marginTop: 2 }}>{agent.agentType || '—'} agent</Text>
                       </View>
-
-                      <View style={{
-                        backgroundColor: statusConfig.bg,
-                        paddingHorizontal: 8,
-                        paddingVertical: 4,
-                        borderRadius: 8,
-                        flexDirection: 'row',
-                        alignItems: 'center',
-                        gap: 4
-                      }}>
-                        <StatusIcon size={10} color={statusConfig.color} />
-                        <Text style={{ color: statusConfig.color, fontSize: 8, fontWeight: '700', textTransform: 'uppercase' }}>
-                          {agent.status}
-                        </Text>
+                      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 5, paddingHorizontal: 9, paddingVertical: 4, borderRadius: 10, backgroundColor: inputBg }}>
+                        <View style={{ width: 6, height: 6, borderRadius: 3, backgroundColor: statusDot(s) }} />
+                        <Text style={{ fontSize: 11, fontWeight: '700', color: textColor }}>{s}</Text>
                       </View>
                     </View>
 
-                    {/* Row 2: Details Grid */}
-                    <View style={{ gap: 5, marginBottom: 12, paddingHorizontal: 2 }}>
-                      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
-                        <Mail size={12} color={subTextColor} />
-                        <Text style={{ fontSize: 12, color: subTextColor }}>{agent.email}</Text>
+                    {/* Contact */}
+                    <View style={{ gap: 6, marginTop: 12 }}>
+                      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+                        <Mail size={13} color={subTextColor} />
+                        <Text style={{ fontSize: 12, color: subTextColor, flex: 1 }} numberOfLines={1}>{agent.email}</Text>
                       </View>
-                      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
-                        <Phone size={12} color={subTextColor} />
+                      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+                        <Phone size={13} color={subTextColor} />
                         <Text style={{ fontSize: 12, color: subTextColor }}>{agent.phone}</Text>
                       </View>
-                      {agent.address && (
-                        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
-                          <MapPin size={12} color={subTextColor} />
-                          <Text style={{ fontSize: 11, color: subTextColor }} numberOfLines={1}>{agent.address}</Text>
+                      {!!agent.address && (
+                        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+                          <MapPin size={13} color={subTextColor} />
+                          <Text style={{ fontSize: 12, color: subTextColor, flex: 1 }} numberOfLines={1}>{agent.address}</Text>
                         </View>
                       )}
                     </View>
 
-                    {/* Row 3: Compensation Grid */}
-                    <View style={{
-                      backgroundColor: bgColor,
-                      borderRadius: 10,
-                      padding: 8,
-                      borderWidth: 1,
-                      borderColor: borderCol,
-                      flexDirection: 'row',
-                      justifyContent: 'space-between',
-                      marginBottom: 12
-                    }}>
-                      <View>
-                        <Text style={{ fontSize: 8, color: subTextColor, fontWeight: '700', textTransform: 'uppercase' }}>Salary</Text>
-                        <Text style={{ fontSize: 11, color: textColor, fontWeight: '700', marginTop: 1 }}>
-                          {agent.salary ? `₹${agent.salary.toLocaleString()}` : '₹0'}
+                    {/* Compensation */}
+                    <View style={{ flexDirection: 'row', marginTop: 12, paddingTop: 12, borderTopWidth: 1, borderTopColor: borderCol }}>
+                      <View style={{ flex: 1 }}>
+                        <Text style={{ fontSize: 10, color: subTextColor, fontWeight: '700', letterSpacing: 0.3 }}>SALARY</Text>
+                        <Text style={{ fontSize: 13, color: textColor, fontWeight: '700', marginTop: 2 }}>
+                          {agent.salary ? `₹${agent.salary.toLocaleString('en-IN')}` : '₹0'}
                         </Text>
                       </View>
-                      <View style={{ alignItems: 'flex-end' }}>
-                        <Text style={{ fontSize: 8, color: subTextColor, fontWeight: '700', textTransform: 'uppercase' }}>Commission Rule</Text>
-                        <Text style={{ fontSize: 11, color: textColor, fontWeight: '700', marginTop: 1 }}>
+                      <View style={{ flex: 1, alignItems: 'flex-end' }}>
+                        <Text style={{ fontSize: 10, color: subTextColor, fontWeight: '700', letterSpacing: 0.3 }}>COMMISSION</Text>
+                        <Text style={{ fontSize: 13, color: textColor, fontWeight: '700', marginTop: 2 }} numberOfLines={1}>
                           {agent.commissionRules || 'None'}
                         </Text>
                       </View>
                     </View>
 
-                    {/* Documents Badge */}
                     {agent.agentDocuments && agent.agentDocuments.length > 0 && (
-                      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 4, marginBottom: 12, paddingHorizontal: 2 }}>
-                        <FileText size={12} color={subTextColor} />
-                        <Text style={{ fontSize: 10, color: subTextColor, fontWeight: '600' }}>
-                          {agent.agentDocuments.length} verification document(s) uploaded
+                      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, marginTop: 10 }}>
+                        <FileText size={13} color={subTextColor} />
+                        <Text style={{ fontSize: 12, color: subTextColor }}>
+                          {agent.agentDocuments.length} document{agent.agentDocuments.length === 1 ? '' : 's'} uploaded
                         </Text>
                       </View>
                     )}
                   </TouchableOpacity>
 
-                  {/* Row 4: Actions Bar (Web Parity: Approve, Reject, Edit, Delete) */}
-                  <View style={{
-                    flexDirection: 'row',
-                    justifyContent: 'flex-end',
-                    alignItems: 'center',
-                    borderTopWidth: 1,
-                    borderTopColor: borderCol,
-                    paddingTop: 12,
-                    gap: 8,
-                    flexWrap: 'wrap'
-                  }}>
-                    {/* Approve Button (Visible for Pending and Rejected) */}
-                    {(agent.status.toLowerCase() === 'pending' || agent.status.toLowerCase() === 'rejected') && (
-                      <TouchableOpacity
-                        onPress={() => handleApproveAgent(agent)}
-                        style={{
-                          flexDirection: 'row',
-                          alignItems: 'center',
-                          backgroundColor: '#10b98115',
-                          borderWidth: 1,
-                          borderColor: '#10b98140',
-                          paddingHorizontal: 10,
-                          paddingVertical: 6,
-                          borderRadius: 10,
-                          gap: 4
-                        }}
-                      >
-                        <Check size={13} color="#10b981" strokeWidth={2.5} />
-                        <Text style={{ fontSize: 11, fontWeight: '700', color: '#10b981' }}>Approve</Text>
-                      </TouchableOpacity>
-                    )}
-
-                    {/* Reject Button (Visible for Pending) */}
-                    {agent.status.toLowerCase() === 'pending' && (
-                      <TouchableOpacity
-                        onPress={() => handleRejectAgent(agent)}
-                        style={{
-                          flexDirection: 'row',
-                          alignItems: 'center',
-                          backgroundColor: '#ef444415',
-                          borderWidth: 1,
-                          borderColor: '#ef444440',
-                          paddingHorizontal: 10,
-                          paddingVertical: 6,
-                          borderRadius: 10,
-                          gap: 4
-                        }}
-                      >
-                        <X size={13} color="#ef4444" strokeWidth={2.5} />
-                        <Text style={{ fontSize: 11, fontWeight: '700', color: '#ef4444' }}>Reject</Text>
-                      </TouchableOpacity>
-                    )}
-
-                    {/* Edit Button */}
-                    <TouchableOpacity
-                      onPress={() => router.push(`/admin/teammanagement/CreateAgent?id=${agent.agentId}`)}
-                      style={{
-                        flexDirection: 'row',
-                        alignItems: 'center',
-                        backgroundColor: inputBg,
-                        borderWidth: 1,
-                        borderColor: borderCol,
-                        paddingHorizontal: 10,
-                        paddingVertical: 6,
-                        borderRadius: 10,
-                        gap: 4
-                      }}
-                    >
-                      <Edit2 size={12} color={brandColor} />
-                      <Text style={{ fontSize: 11, fontWeight: '600', color: textColor }}>Edit</Text>
-                    </TouchableOpacity>
-
-                    {/* Delete Button */}
-                    <TouchableOpacity
-                      onPress={() => handleDeleteAgent(agent)}
-                      style={{
-                        flexDirection: 'row',
-                        alignItems: 'center',
-                        backgroundColor: '#ef444410',
-                        borderWidth: 1,
-                        borderColor: '#ef444430',
-                        paddingHorizontal: 10,
-                        paddingVertical: 6,
-                        borderRadius: 10,
-                        gap: 4
-                      }}
-                    >
-                      <Trash2 size={12} color="#ef4444" />
-                      <Text style={{ fontSize: 11, fontWeight: '600', color: '#ef4444' }}>Delete</Text>
-                    </TouchableOpacity>
-                  </View>
+                  {/* Actions (web: Approve, Reject, Edit, Delete) — only Approve uses the brand colour */}
+                  {hasActions && (
+                    <View style={{ flexDirection: 'row', justifyContent: 'flex-end', alignItems: 'center', gap: 8, flexWrap: 'wrap', marginTop: 12, paddingTop: 12, borderTopWidth: 1, borderTopColor: borderCol }}>
+                      {canApprove && (
+                        <TouchableOpacity onPress={() => handleApproveAgent(agent)} style={[ghostBtn, { backgroundColor: brandColor, borderColor: brandColor }]}>
+                          <Check size={14} color="#ffffff" strokeWidth={2.5} />
+                          <Text style={{ fontSize: 12, fontWeight: '700', color: '#ffffff' }}>Approve</Text>
+                        </TouchableOpacity>
+                      )}
+                      {canReject && (
+                        <TouchableOpacity onPress={() => handleRejectAgent(agent)} style={ghostBtn}>
+                          <X size={14} color={textColor} />
+                          <Text style={{ fontSize: 12, fontWeight: '600', color: textColor }}>Reject</Text>
+                        </TouchableOpacity>
+                      )}
+                      {canEdit('Agent') && (
+                        <TouchableOpacity onPress={() => router.push(`/admin/teammanagement/CreateAgent?id=${agent.agentId}`)} style={ghostBtn}>
+                          <Edit2 size={13} color={textColor} />
+                          <Text style={{ fontSize: 12, fontWeight: '600', color: textColor }}>Edit</Text>
+                        </TouchableOpacity>
+                      )}
+                      {canDelete('Agent') && (
+                        <TouchableOpacity onPress={() => handleDeleteAgent(agent)} style={ghostBtn} accessibilityLabel="Delete agent">
+                          <Trash2 size={13} color="#ef4444" />
+                          <Text style={{ fontSize: 12, fontWeight: '600', color: '#ef4444' }}>Delete</Text>
+                        </TouchableOpacity>
+                      )}
+                    </View>
+                  )}
                 </View>
               );
             })
           )}
 
-          {/* Pagination Controls */}
+          {/* Pagination */}
           {totalPages > 1 && (
-            <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginTop: 12, paddingHorizontal: 4 }}>
+            <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginTop: 4 }}>
               <TouchableOpacity
                 disabled={page <= 1}
                 onPress={() => setPage((p) => Math.max(1, p - 1))}
-                style={{
-                  flexDirection: 'row',
-                  alignItems: 'center',
-                  paddingHorizontal: 12,
-                  paddingVertical: 8,
-                  borderRadius: 12,
-                  backgroundColor: page <= 1 ? inputBg : cardBg,
-                  borderWidth: 1,
-                  borderColor: borderCol,
-                  opacity: page <= 1 ? 0.5 : 1,
-                  gap: 4
-                }}
+                style={[ghostBtn, { opacity: page <= 1 ? 0.45 : 1 }]}
               >
                 <ChevronLeft size={16} color={textColor} />
                 <Text style={{ fontSize: 12, fontWeight: '600', color: textColor }}>Prev</Text>
               </TouchableOpacity>
-
               <Text style={{ fontSize: 12, fontWeight: '600', color: subTextColor }}>
                 Page {page} of {totalPages}
               </Text>
-
               <TouchableOpacity
                 disabled={page >= totalPages}
                 onPress={() => setPage((p) => Math.min(totalPages, p + 1))}
-                style={{
-                  flexDirection: 'row',
-                  alignItems: 'center',
-                  paddingHorizontal: 12,
-                  paddingVertical: 8,
-                  borderRadius: 12,
-                  backgroundColor: page >= totalPages ? inputBg : cardBg,
-                  borderWidth: 1,
-                  borderColor: borderCol,
-                  opacity: page >= totalPages ? 0.5 : 1,
-                  gap: 4
-                }}
+                style={[ghostBtn, { opacity: page >= totalPages ? 0.45 : 1 }]}
               >
                 <Text style={{ fontSize: 12, fontWeight: '600', color: textColor }}>Next</Text>
                 <ChevronRight size={16} color={textColor} />

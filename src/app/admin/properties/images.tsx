@@ -23,6 +23,8 @@ import {
 } from 'lucide-react-native';
 import Toast from 'react-native-toast-message';
 import * as ImagePicker from 'expo-image-picker';
+import { optimizePickerResult } from '../../../utils/imageOptimizer';
+import { photoLibraryAccess } from '../../../utils/photoLibraryAccess';
 
 import { useTheme } from '../../../contexts/ThemeContext';
 import { getAdminTheme } from '../../../theme/adminTheme';
@@ -140,12 +142,12 @@ export default function ImagesScreen() {
       };
       input.click();
     } else {
-      const { status } = await ImagePicker.requestMediaLibraryPermissionsAsync();
+      const { status } = await photoLibraryAccess();
       if (status !== 'granted') return;
-      const result = await ImagePicker.launchImageLibraryAsync({
+      const result = await optimizePickerResult(await ImagePicker.launchImageLibraryAsync({
         mediaTypes: ['images'],
         quality: 0.8,
-      });
+      }));
       if (!result.canceled) {
         const asset = result.assets[0];
         performUpload({

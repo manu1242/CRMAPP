@@ -1,6 +1,6 @@
 import React from 'react';
 import { View, Text, TouchableOpacity, StyleSheet, ActivityIndicator } from 'react-native';
-import { WifiOff, AlertTriangle, RefreshCw } from 'lucide-react-native';
+import { WifiOff, AlertTriangle, RefreshCw, Lock } from 'lucide-react-native';
 import { useTheme } from '../../contexts/ThemeContext';
 import { getAdminTheme } from '../../theme/adminTheme';
 
@@ -9,6 +9,8 @@ interface OfflineScreenProps {
   isRetrying?: boolean;
   message?: string;
   isBackendDown?: boolean;
+  /** 403 from the API: the role lacks the web permission — not a server/connection problem */
+  isForbidden?: boolean;
 }
 
 export default function OfflineScreen({
@@ -16,6 +18,7 @@ export default function OfflineScreen({
   isRetrying = false,
   message = "You are currently disconnected. Please check your internet connection.",
   isBackendDown = false,
+  isForbidden = false,
 }: OfflineScreenProps) {
   const { isDark } = useTheme();
   const theme = getAdminTheme(isDark);
@@ -28,8 +31,10 @@ export default function OfflineScreen({
   return (
     <View style={[styles.container, { backgroundColor: theme.primaryBg }]}>
       <View style={[styles.card, { backgroundColor: cardBg, borderColor: theme.border }]}>
-        <View style={[styles.iconContainer, { backgroundColor: isBackendDown ? '#ef444415' : '#fbbf2415' }]}>
-          {isBackendDown ? (
+        <View style={[styles.iconContainer, { backgroundColor: isForbidden ? '#64748b15' : isBackendDown ? '#ef444415' : '#fbbf2415' }]}>
+          {isForbidden ? (
+            <Lock size={36} color="#64748b" />
+          ) : isBackendDown ? (
             <AlertTriangle size={36} color="#ef4444" />
           ) : (
             <WifiOff size={36} color="#fbbf24" />
@@ -37,7 +42,7 @@ export default function OfflineScreen({
         </View>
 
         <Text style={[styles.title, { color: textColor }]}>
-          {isBackendDown ? 'Server Unreachable' : 'No Connection'}
+          {isForbidden ? 'Access Restricted' : isBackendDown ? 'Server Unreachable' : 'No Connection'}
         </Text>
         
         <Text style={[styles.description, { color: subTextColor }]}>
@@ -47,7 +52,7 @@ export default function OfflineScreen({
         <TouchableOpacity
           onPress={onRetry}
           disabled={isRetrying}
-          style={[styles.button, { backgroundColor: isBackendDown ? '#ef4444' : brandCol }]}
+          style={[styles.button, { backgroundColor: isBackendDown && !isForbidden ? '#ef4444' : brandCol }]}
           activeOpacity={0.8}
         >
           {isRetrying ? (
@@ -55,7 +60,7 @@ export default function OfflineScreen({
           ) : (
             <>
               <RefreshCw size={14} color="#fff" style={styles.buttonIcon} />
-              <Text style={styles.buttonText}>Try Reconnecting</Text>
+              <Text style={styles.buttonText}>{isForbidden ? 'Check Again' : 'Try Reconnecting'}</Text>
             </>
           )}
         </TouchableOpacity>

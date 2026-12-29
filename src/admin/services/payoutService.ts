@@ -48,6 +48,9 @@ export interface AgentPayoutListResponse {
   data: AgentPayoutItem[];
   /** Approved agents in the caller's payout scope (web: eligible agents for Process Payouts) */
   eligibleAgents?: number;
+  /** Web Index flags: Process / Reset / Mark as Paid need Edit; Excel/CSV needs Export */
+  canEdit?: boolean;
+  canExport?: boolean;
 }
 
 export interface AgentAttendanceRecord {
@@ -127,8 +130,8 @@ export interface PartnerPayoutSummary {
 }
 
 export interface PartnerPayoutFilters {
-  month: string;
-  year: number;
+  month: string | null;
+  year: number | null;
   search: string | null;
   partnerId: number | null;
 }
@@ -156,6 +159,10 @@ export interface PartnerPayoutListResponse {
   summary: PartnerPayoutSummary;
   filters: PartnerPayoutFilters;
   data: PartnerPayoutItem[];
+  /** Web "Partner" dropdown: approved partners in scope */
+  partners?: { partnerId: number; companyName: string }[];
+  canEdit?: boolean;
+  canExport?: boolean;
 }
 
 export interface PartnerBookingCommissionLog {
@@ -307,6 +314,9 @@ export const payoutService = {
     year?: number;
     search?: string;
     partnerId?: number;
+    status?: string;
+    /** Web "All Months / All Years" */
+    allPeriods?: boolean;
   }): Promise<PartnerPayoutListResponse> => {
     return await apiClient.get<PartnerPayoutListResponse>(
       API_ENDPOINTS.PAYOUTS.PARTNER.LIST,

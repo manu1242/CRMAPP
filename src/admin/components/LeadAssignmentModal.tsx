@@ -63,10 +63,13 @@ export default function LeadAssignmentModal({
       let isMounted = true;
       LeadService.getAssignableAgents()
         .then((res) => {
-          if (!isMounted) return;
-          if (res && res.success && res.data) {
-            setExecutives(res.data);
-          }
+          if (!isMounted || !res?.success || !res.data) return;
+          const members = res.data;
+          setExecutives(members);
+          // Second step, so the list never waits for the leave check
+          return LeadService.getOnLeaveUserIds().then((onLeave) => {
+            if (isMounted && onLeave.size) setExecutives(members.map((m) => ({ ...m, isOnLeave: onLeave.has(m.userId) })));
+          });
         })
         .catch(() => {});
 

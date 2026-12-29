@@ -18,6 +18,8 @@ import { useCreateChannelPartner, useSubscriptionPlans } from '../../../../admin
 import { usePartnerPlanEligibility } from '../../../../admin/hooks/usePartnerPlanEligibility';
 import PartnerPlanUpgradeCard from '../../../../admin/components/PartnerPlanUpgradeCard';
 import * as ImagePicker from 'expo-image-picker';
+import { optimizePickerResult } from '../../../../utils/imageOptimizer';
+import { photoLibraryAccess } from '../../../../utils/photoLibraryAccess';
 import Toast from 'react-native-toast-message';
 import {
   ArrowLeft,
@@ -85,17 +87,17 @@ export default function CreateChannelPartnerScreen() {
 
   const handlePickDocument = async () => {
     try {
-      const permission = await ImagePicker.requestMediaLibraryPermissionsAsync();
+      const permission = await photoLibraryAccess();
       if (!permission.granted) {
         Alert.alert('Permission Denied', 'We need storage permission to upload documents.');
         return;
       }
 
-      const result = await ImagePicker.launchImageLibraryAsync({
+      const result = await optimizePickerResult(await ImagePicker.launchImageLibraryAsync({
         mediaTypes: ['images', 'videos'],
         allowsEditing: false,
         quality: 0.8,
-      });
+      }));
 
       if (!result.canceled && result.assets && result.assets.length > 0) {
         const asset = result.assets[0];

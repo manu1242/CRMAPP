@@ -1,4 +1,4 @@
-import { useQuery } from '@tanstack/react-query';
+import { keepPreviousData, useQuery } from '@tanstack/react-query';
 import {
   dashboardService,
   DashboardData,
@@ -55,13 +55,15 @@ export function useAdminAnalyticsQuery() {
   });
 }
 
-export function useSalesOverviewQuery() {
+export function useSalesOverviewQuery(range?: { startDate?: string; endDate?: string }) {
   const user = useAuthStore((state) => state.user);
   const isSuperAdmin = user?.role?.trim()?.toLowerCase() === 'superadmin';
 
   return useQuery({
-    queryKey: ['dashboardSalesOverview', user?.userId, user?.tenantId],
-    queryFn: ({ signal }) => dashboardService.getSalesOverview(signal),
+    queryKey: ['dashboardSalesOverview', user?.userId, user?.tenantId, range?.startDate ?? '', range?.endDate ?? ''],
+    queryFn: ({ signal }) => dashboardService.getSalesOverview(signal, range),
+    // Keep the screen (and its date chips) while another range loads
+    placeholderData: keepPreviousData,
     enabled: !!user && !isSuperAdmin,
     staleTime: 3 * 60 * 1000,
   });

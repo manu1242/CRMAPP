@@ -17,6 +17,8 @@ import { getAdminTheme } from '../../../theme/adminTheme';
 import { AgentsService } from '../../../admin/services/Agentservice';
 import { useAgents, useAgent, useAgentDropdowns, useOnboardAgent, useUpdateAgent } from '../../../admin/hooks/useAgents';
 import * as ImagePicker from 'expo-image-picker';
+import { optimizePickerResult } from '../../../utils/imageOptimizer';
+import { photoLibraryAccess } from '../../../utils/photoLibraryAccess';
 import * as DocumentPicker from 'expo-document-picker';
 import Toast from 'react-native-toast-message';
 import { useBottomNavSpacing } from '../../../hooks/useBottomNavSpacing';
@@ -113,7 +115,8 @@ export default function CreateAgentScreen() {
   // Mutations
   const onboardMutation = useOnboardAgent();
   const updateMutation = useUpdateAgent();
-  const isSubmitting = onboardMutation.isPending || updateMutation.isPending;
+  const [checkingEmail, setCheckingEmail] = useState(false);
+  const isSubmitting = checkingEmail || onboardMutation.isPending || updateMutation.isPending;
 
   // Modal Open States
   const [typeModalOpen, setTypeModalOpen] = useState(false);
@@ -168,17 +171,17 @@ export default function CreateAgentScreen() {
   const handlePickImage = async () => {
     setPickerModalOpen(false);
     try {
-      const permission = await ImagePicker.requestMediaLibraryPermissionsAsync();
+      const permission = await photoLibraryAccess();
       if (!permission.granted) {
         Alert.alert('Permission Denied', 'We need photo library permission to upload images.');
         return;
       }
 
-      const result = await ImagePicker.launchImageLibraryAsync({
+      const result = await optimizePickerResult(await ImagePicker.launchImageLibraryAsync({
         mediaTypes: ['images'],
         allowsEditing: false,
         quality: 0.8,
-      });
+      }));
 
       if (!result.canceled && result.assets && result.assets.length > 0) {
         const asset = result.assets[0];
@@ -207,10 +210,10 @@ export default function CreateAgentScreen() {
         return;
       }
 
-      const result = await ImagePicker.launchCameraAsync({
+      const result = await optimizePickerResult(await ImagePicker.launchCameraAsync({
         allowsEditing: false,
         quality: 0.8,
-      });
+      }));
 
       if (!result.canceled && result.assets && result.assets.length > 0) {
         const asset = result.assets[0];
@@ -252,6 +255,15 @@ export default function CreateAgentScreen() {
     const cleanPhone = form.phone.replace(/[^0-9]/g, '');
     if (cleanPhone.length !== 10) {
       Alert.alert('Validation Error', 'Phone number must be exactly 10 digits.');
+      return;
+    }
+
+    // Tell the user before the documents are uploaded. If the check itself fails, the save decides.
+    setCheckingEmail(true);
+    const emailTaken = await AgentsService.emailExists(form.email.trim(), isEdit ? id : undefined).catch(() => false);
+    setCheckingEmail(false);
+    if (emailTaken) {
+      Alert.alert('Email already in use', 'Another account uses this email address. Enter a different one.');
       return;
     }
 

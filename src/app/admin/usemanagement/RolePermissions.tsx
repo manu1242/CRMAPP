@@ -34,6 +34,7 @@ import {
     IndianRupee,
     TrendingUp,
 } from 'lucide-react-native';
+import ScreenHeader from '../../../admin/components/ScreenHeader';
 
 const getModuleIcon = (moduleName: string, color: string, size = 16) => {
     const name = (moduleName || '').toLowerCase().trim();
@@ -61,6 +62,7 @@ import { useRolePermissionsStore } from '../../../hooks/useRolePermissionsStore'
 import { useBottomNavSpacing } from '../../../hooks/useBottomNavSpacing';
 import { usePermissions } from '../../../authorization/hooks/usePermission';
 
+import { useAuthStore } from '../../../auth/store/authStore';
 export default function RolePermissions() {
     const router = useRouter();
     const { roleName } = useLocalSearchParams<{ roleName: string }>();
@@ -70,6 +72,7 @@ export default function RolePermissions() {
     const canEditRoles = isAdmin || (hasModuleAccess('User Management') && can('Edit', '/admin/usemanagement/RolesManagement'));
 
     useEffect(() => {
+        if (!useAuthStore.getState().isAuthenticated) return; // logged out: AuthGuard handles routing
         if (!canEditRoles) {
             router.replace('/admin/dashboard');
         }
@@ -243,24 +246,26 @@ export default function RolePermissions() {
 
     return (
         <View style={{ flex: 1, backgroundColor: bgColor }}>
+            {/* Shared header: back · Role permissions · role name */}
+            <ScreenHeader title="Role Permissions" subtitle={roleName ? String(roleName) : undefined} />
             {loading ? (
                 <View style={{ flex: 1, justifyContent: 'center', alignItems: 'center' }}>
-                    <ActivityIndicator size="large" color="#10b981" />
+                    <ActivityIndicator size="large" color={adminTheme.brand} />
                     <Text style={{ marginTop: 10, fontSize: 13, color: subTextColor }}>
                         Loading permissions matrix...
                     </Text>
                 </View>
             ) : error ? (
                 <View style={{ flex: 1, justifyContent: 'center', alignItems: 'center', padding: 20 }}>
-                    <AlertCircle size={36} color="#ef4444" />
-                    <Text style={{ color: '#ef4444', fontWeight: '600', marginTop: 10, fontSize: 14, textAlign: 'center' }}>
+                    <AlertCircle size={36} color={subTextColor} />
+                    <Text style={{ color: textColor, fontWeight: '600', marginTop: 10, fontSize: 14, textAlign: 'center' }}>
                         {error}
                     </Text>
                     <TouchableOpacity
                         onPress={() => roleName && fetchPermissionsForRole(roleName, true)}
                         style={{
                             marginTop: 15,
-                            backgroundColor: '#ef4444',
+                            backgroundColor: adminTheme.brand,
                             paddingHorizontal: 20,
                             paddingVertical: 10,
                             borderRadius: 8,
@@ -275,7 +280,7 @@ export default function RolePermissions() {
 
                     <ScrollView
                         style={{ flex: 1 }}
-                        contentContainerStyle={{ padding: 16, paddingBottom: bottomSpacing + 20 }}
+                        contentContainerStyle={{ paddingHorizontal: 16, paddingTop: 4, paddingBottom: bottomSpacing + 20 }}
                         showsVerticalScrollIndicator={false}
                     >
                         {permissionsMatrix.modules && permissionsMatrix.modules.length > 0 ? (
@@ -306,11 +311,11 @@ export default function RolePermissions() {
                                                 borderBottomWidth: isExpanded ? 1 : 0,
                                                 borderBottomColor: borderCol,
                                                 borderLeftWidth: isExpanded ? 4 : 0,
-                                                borderLeftColor: '#10b981',
+                                                borderLeftColor: textColor,
                                             }}
                                         >
                                             <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
-                                                {getModuleIcon(mod.moduleName, '#10b981', 18)}
+                                                {getModuleIcon(mod.moduleName, textColor, 18)}
                                                 <Text style={{ fontSize: 14, fontWeight: '700', color: textColor }}>
                                                     {mod.moduleName} Module
                                                 </Text>
@@ -361,16 +366,16 @@ export default function RolePermissions() {
                                                                             paddingHorizontal: 10,
                                                                             paddingVertical: 6,
                                                                             borderRadius: 6,
-                                                                            backgroundColor: isChecked ? '#10b98120' : cardBg,
+                                                                            backgroundColor: isChecked ? adminTheme.inputBg : cardBg,
                                                                             borderWidth: 1,
-                                                                            borderColor: isChecked ? '#10b981' : borderCol,
+                                                                            borderColor: isChecked ? textColor : borderCol,
                                                                             flexDirection: 'row',
                                                                             alignItems: 'center',
                                                                             gap: 6,
                                                                         }}
                                                                     >
                                                                         {isChecked ? (
-                                                                            <CheckCircle size={12} color="#10b981" />
+                                                                            <CheckCircle size={12} color={textColor} />
                                                                         ) : (
                                                                             <View
                                                                                 style={{
@@ -386,7 +391,7 @@ export default function RolePermissions() {
                                                                             style={{
                                                                                 fontSize: 11,
                                                                                 fontWeight: isChecked ? '700' : '500',
-                                                                                color: isChecked ? '#10b981' : subTextColor,
+                                                                                color: isChecked ? textColor : subTextColor,
                                                                             }}
                                                                         >
                                                                             {permType}
@@ -428,7 +433,7 @@ export default function RolePermissions() {
                                     flex: 1,
                                     height: 44,
                                     borderRadius: 10,
-                                    backgroundColor: '#10b981',
+                                    backgroundColor: adminTheme.brand,
                                     justifyContent: 'center',
                                     alignItems: 'center',
                                     flexDirection: 'row',

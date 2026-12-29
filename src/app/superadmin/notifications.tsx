@@ -39,7 +39,7 @@ import { NotificationService } from '../../Services/NotificationService';
 import { Notification } from '../../authorization/models/Notification';
 import { useBottomNavSpacing } from '../../hooks/useBottomNavSpacing';
 import { triggerHaptic } from '../../utils/haptics';
-import { resolveNotificationRoute, navigateToNotification } from '../../utils/notificationNavigator';
+import { hasNotificationDestination, navigateToNotification } from '../../utils/notificationNavigator';
 
 export default function SuperAdminNotificationScreen() {
   const router = useRouter();
@@ -455,7 +455,7 @@ export default function SuperAdminNotificationScreen() {
                             {item.createdOn ? new Date(item.createdOn).toLocaleString() : ''}
                           </Text>
                         </View>
-                        {Boolean(resolveNotificationRoute(item)) && (
+                        {hasNotificationDestination(item) && (
                           <View style={{ flexDirection: 'row', alignItems: 'center', gap: 2 }}>
                             <Text style={{ fontSize: 10, color: superTheme.brand, fontWeight: '600' }}>View Details</Text>
                             <ChevronRight size={10} color={superTheme.brand} />

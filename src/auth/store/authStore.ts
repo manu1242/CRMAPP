@@ -13,6 +13,7 @@ import { profileApi } from '../api/profile.api';
 import { apiClient } from '../../api/apiClient';
 import { resetSessionExpiryGuard } from '../../api/sessionExpiryGuard';
 import { DeviceNotificationService } from '../../Services/DeviceNotificationService';
+import { captureEndingSession, signOutOnServer } from '../services/SignOutService';
 import { queryClient } from '../../api/queryClient';
 import { QueryPersister } from '../../api/queryPersister';
 import { usePermissionStore } from '../../authorization/store/permissionStore';
@@ -20,6 +21,7 @@ import { useRolePermissionsStore } from '../../hooks/useRolePermissionsStore';
 import { useLeadStore } from '../../admin/store/useLeadStore';
 import { useUserStore } from '../../admin/store/useUserStore';
 import { useTenantFilterStore } from '../../superadmin/tenants/store/tenantStore';
+import { useLeadFiltersStore } from '../../admin/store/useLeadFiltersStore';
 import { setTenantSubdomain, clearTenantContext } from '../../api/remoteConfig';
 import { resetNavigationLock } from '../../navigation/safeNavigation';
 
@@ -310,6 +312,10 @@ export const useAuthStore = create<AuthState>((set) => ({
   },
 
   logout: async (skipToast = false) => {
+    // 0. Keep this session's own credentials for the clean-up calls below: by the time they run, the phone has
+    //    no session, or already a new user's.
+    const ending = captureEndingSession();
+
     // 1. Immediately reset navigation lock & in-memory TanStack query cache
     resetNavigationLock();
     try {
@@ -324,6 +330,7 @@ export const useAuthStore = create<AuthState>((set) => ({
       useLeadStore.setState({ leads: [], totalCount: 0, selectedLeadDetails: null });
       useUserStore.setState({ users: [], summary: null });
       useTenantFilterStore.getState().resetFilters();
+      useLeadFiltersStore.getState().reset();
     } catch {}
 
     // 3. Immediately reset dynamic tenant routing back to platform domain
@@ -350,18 +357,18 @@ export const useAuthStore = create<AuthState>((set) => ({
       });
     }
 
-    // 5. Asynchronously clear disk persistence and notify backend in the background (fire-and-forget)
-    Promise.allSettled([
-      DeviceNotificationService.unregister(),
-      AuthService.logout(),
-      QueryPersister.clearCache(),
-      TokenStorage.clearTokens(),
-      SessionStorage.clearUserSession(),
-      SecureStorage.removeItem('crm_original_admin_token'),
-      SecureStorage.removeItem('crm_is_impersonating'),
-      SecureStorage.removeItem('crm_impersonated_username'),
-    ]).catch((err) => {
-      if (__DEV__) console.warn('[AUTH] Background cleanup error:', err);
+    // A notification tapped earlier must not open for whoever signs in next
+    DeviceNotificationService.clearPendingNavigation();
+
+    // 5. Clear the phone's copy of the session, then sign out on the server in the background
+    TokenStorage.clearTokens().catch(() => {});
+    SessionStorage.clearUserSession().catch(() => {});
+    QueryPersister.clearCache().catch(() => {});
+    SecureStorage.removeItem('crm_original_admin_token').catch(() => {});
+    SecureStorage.removeItem('crm_is_impersonating').catch(() => {});
+    SecureStorage.removeItem('crm_impersonated_username').catch(() => {});
+    signOutOnServer(ending).catch((err: any) => {
+      console.warn('[AUTH] Server sign-out incomplete:', err?.message);
     });
   },
 
@@ -371,12 +378,14 @@ export const useAuthStore = create<AuthState>((set) => ({
     QueryPersister.clearCache().catch(() => {});
     TokenStorage.clearTokens().catch(() => {});
     SessionStorage.clearUserSession().catch(() => {});
-    DeviceNotificationService.unregister().catch(() => {});
+    // The phone stays registered: the session timed out, the user didn't sign out, and reminders should still
+    // arrive. The next sign-in on this phone takes the registration over.
     usePermissionStore.getState().resetPermissions();
     useRolePermissionsStore.getState().clearCache();
     useLeadStore.setState({ leads: [], totalCount: 0, selectedLeadDetails: null });
     useUserStore.setState({ users: [], summary: null });
     useTenantFilterStore.getState().resetFilters();
+    useLeadFiltersStore.getState().reset();
     clearTenantContext();
     set({
       user: null,
@@ -527,7 +536,30 @@ export const useAuthStore = create<AuthState>((set) => ({
   stopImpersonation: async () => {
     set({ isLoading: true });
     try {
-      const originalToken = await SecureStorage.getItem('crm_original_admin_token');
+      // 1. Ask the server to end the impersonation WHILE still holding the impersonation token: the exit
+      //    endpoints read the impersonation claims and return a FRESH admin access + refresh token
+      //    (an admin impersonating a user → usermanagement exit; SuperAdmin impersonating → superadmin exit).
+      //    The old flow swapped tokens first, so exit always failed and the admin came back with an expired
+      //    token and no refresh token ("error" when stopping impersonation).
+      const impersonatedToken = await TokenStorage.getAccessToken();
+      const impersonatedClaims: any = impersonatedToken ? JwtService.decodeToken(impersonatedToken) : null;
+      let restoredToken: string | null = null;
+      let restoredRefreshToken = '';
+      try {
+        if (impersonatedClaims?.ImpersonatedBy) {
+          const res: any = await apiClient.post('/api/v1/usermanagement/Impersonate/exit');
+          restoredToken = res?.data?.token ?? null;
+          restoredRefreshToken = res?.data?.refreshToken ?? '';
+        } else if (impersonatedClaims?.Impersonation === 'true' || impersonatedClaims?.IsSuperAdminImpersonating === 'true') {
+          const res: any = await apiClient.post('/api/v1/superadmin/impersonate/exit');
+          restoredToken = res?.data?.accessToken ?? res?.data?.AccessToken ?? null;
+          restoredRefreshToken = res?.data?.refreshToken ?? res?.data?.RefreshToken ?? '';
+        }
+      } catch {
+        // Offline / already ended on the server → fall back to the admin token saved when impersonation started
+      }
+
+      const originalToken = restoredToken ?? (await SecureStorage.getItem('crm_original_admin_token'));
       if (!originalToken) {
         throw new Error('Original admin token not found.');
       }
@@ -540,16 +572,10 @@ export const useAuthStore = create<AuthState>((set) => ({
         await QueryPersister.clearCache();
       } catch {}
 
-      await TokenStorage.saveTokens(originalToken, '');
+      await TokenStorage.saveTokens(originalToken, restoredRefreshToken);
       await SecureStorage.removeItem('crm_original_admin_token');
       await SecureStorage.removeItem('crm_is_impersonating');
       await SecureStorage.removeItem('crm_impersonated_username');
-
-      try {
-        await apiClient.post('/api/v1/usermanagement/Impersonate/exit');
-      } catch (e) {
-        // Backend notification optional
-      }
 
       const originalClaims: any = JwtService.decodeToken(originalToken);
       const isSuperAdminRestored =

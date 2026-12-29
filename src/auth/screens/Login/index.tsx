@@ -5,6 +5,7 @@ import AuthHeader from '../../components/AuthHeader';
 import LoginForm from '../../components/LoginForm';
 import { useAuthStore } from '../../store/authStore';
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context'
+import { postLoginRoute } from '../../utils/postLoginRoute';
 
 export default function LoginScreen() {
   const router = useRouter();
@@ -14,16 +15,7 @@ export default function LoginScreen() {
   const user = useAuthStore((state) => state.user);
   useEffect(() => {
     if (!isLoading && isAuthenticated) {
-      const role = user?.role?.trim()?.toLowerCase();
-      if (role === 'superadmin') {
-        router.replace('/superadmin/dashboard');
-      } else if (role === 'partner') {
-        router.replace('/admin/PartnerDashboard');
-      } else if (role === 'agent' || role === 'sales') {
-        router.replace({ pathname: '/admin/dashboard', params: { tab: 'sales' } } as any);
-      } else {
-        router.replace('/admin/dashboard');
-      }
+      router.replace(postLoginRoute(user) as any);
     }
   }, [isAuthenticated, isLoading, user, router]);
 

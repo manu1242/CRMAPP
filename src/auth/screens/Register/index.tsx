@@ -6,6 +6,7 @@ import KeyboardSafeArea from '../../components/KeyboardSafeArea';
 
 import { useTheme } from '../../../contexts/ThemeContext';
 import { getAdminTheme } from '../../../theme/adminTheme';
+import PasswordInput from '../../components/PasswordInput';
 
 export default function RegisterScreen() {
   const router = useRouter();
@@ -110,27 +111,23 @@ export default function RegisterScreen() {
         />
 
         <Text style={{ fontSize: 14, fontWeight: '600', marginBottom: 6, color: theme.textSecondary }}>Password</Text>
-        <TextInput 
-          style={{
+        <PasswordInput 
+          containerStyle={{
             height: 48,
             borderWidth: 1,
             borderColor: theme.border,
             borderRadius: 10,
             paddingHorizontal: 12,
             marginBottom: 16,
-            fontSize: 16,
             backgroundColor: theme.cardBg,
-            color: theme.textPrimary,
           }}
           value={password} 
           onChangeText={setPassword} 
           placeholder="Password" 
           placeholderTextColor={theme.textMuted}
-          keyboardAppearance={isDark ? 'dark' : 'light'}
-          secureTextEntry
-          autoCorrect={false}
           returnKeyType="done"
           onSubmitEditing={handleRegister}
+          style={{ fontSize: 16 }}
         />
 
         {error ? <Text style={{ color: '#ef4444', marginBottom: 12 }}>{error}</Text> : null}

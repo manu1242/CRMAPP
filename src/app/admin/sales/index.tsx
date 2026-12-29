@@ -13,16 +13,12 @@ import {
   TextInput,
   Platform,
 } from 'react-native';
-import { useRouter } from 'expo-router';
 import {
   Kanban,
-  Search,
   Filter,
   X,
   Check,
   RotateCcw,
-  ArrowLeft,
-  ChevronDown,
   ChevronLeft,
   ChevronRight,
   AlertCircle,
@@ -37,8 +33,11 @@ import { useSalesPipelineStore } from '../../../admin/store/useSalesPipelineStor
 import { LeadItem } from '../../../admin/models/LeadTypes';
 import { getStageLabel, CANONICAL_PIPELINE_STAGES } from '../../../admin/models/SalesPipelineTypes';
 import PipelineStageCard from '../../../admin/components/PipelineStageCard';
+import ScreenHeader from '../../../admin/components/ScreenHeader';
 import { useBottomNavSpacing } from '../../../hooks/useBottomNavSpacing';
+import { requiresStageReason } from '../../../utils/leadStageReason';
 import { apiClient } from '../../../api/apiClient';
+import { usePermissions } from '../../../authorization/hooks/usePermission';
 
 type DatePreset = 'all' | 'today' | 'yesterday' | 'week' | 'month' | 'custom';
 
@@ -52,16 +51,6 @@ const DATE_PRESET_OPTIONS: { id: DatePreset; label: string }[] = [
   { id: 'month', label: 'This month' },
 ];
 
-const STANDARD_SOURCES = [
-  'All',
-  'Website',
-  'Campaign',
-  'Referral',
-  'Direct',
-  'Social Media',
-  'Channel Partner',
-  'Walk-in',
-];
 
 function getDateRange(preset: DatePreset, customFrom?: string, customTo?: string): { from?: string; to?: string } {
   const now = new Date();
@@ -106,10 +95,10 @@ interface UndoState {
 }
 
 // Global cached agent map to eliminate redundant network hits & re-render triggers
-let globalAgentCache: Record<number, string> | null = null;
+const EMPTY_AGENT_LOOKUP: Record<number, string> = {};
 
 export default function SalesPipelineScreen() {
-  const router = useRouter();
+  const { canEdit } = usePermissions();
   const { isDark } = useTheme();
   const adminTheme = getAdminTheme(isDark);
   const { bottomSpacing } = useBottomNavSpacing();
@@ -133,6 +122,9 @@ export default function SalesPipelineScreen() {
   const [refreshing, setRefreshing] = useState(false);
   const [selectedLeadForMove, setSelectedLeadForMove] = useState<LeadItem | null>(null);
   const [isMoveModalOpen, setIsMoveModalOpen] = useState(false);
+  // Web parity: Junk / Dummy Lead / No Requirement ask for a reason before moving
+  const [reasonPrompt, setReasonPrompt] = useState<{ lead: LeadItem; fromStage: string; toStage: string } | null>(null);
+  const [reasonText, setReasonText] = useState('');
 
   // Pagination State (Matching Leads Screen)
   const [page, setPage] = useState(1);
@@ -162,40 +154,14 @@ export default function SalesPipelineScreen() {
   const [draftCustomTo, setDraftCustomTo] = useState(customTo);
 
   // Agent Lookup map (cached)
-  const [agentLookup, setAgentLookup] = useState<Record<number, string>>(globalAgentCache || {});
+  // Agent names come with each lead (agentName) from the pipeline API
+  const agentLookup: Record<number, string> = EMPTY_AGENT_LOOKUP;
 
   // Compute resolved from / to strings
   const { from, to } = useMemo(
     () => getDateRange(datePreset, customFrom, customTo),
     [datePreset, customFrom, customTo]
   );
-
-  // Fetch agent name lookup once on mount
-  useEffect(() => {
-    if (globalAgentCache && Object.keys(globalAgentCache).length > 0) return;
-    let isMounted = true;
-    (async () => {
-      try {
-        const res = await apiClient.get<any>('/Agent/GetAgents').catch(() => null);
-        const items = res?.data?.items || res?.data || [];
-        if (Array.isArray(items) && items.length > 0 && isMounted) {
-          const map: Record<number, string> = {};
-          items.forEach((item: any) => {
-            const id = item.agentId || item.userId || item.id;
-            const name = item.name || item.fullName || item.username;
-            if (id && name) map[id] = name;
-          });
-          globalAgentCache = map;
-          setAgentLookup(map);
-        }
-      } catch {
-        // silent fallback
-      }
-    })();
-    return () => {
-      isMounted = false;
-    };
-  }, []);
 
   // Fetch pipeline data ONLY when filters change or on mount (NOT on stage switch)
   const loadData = useCallback(() => {
@@ -291,42 +257,38 @@ export default function SalesPipelineScreen() {
     scrollViewRef.current?.scrollTo({ y: 0, animated: false });
   }, [selectedStage, setSelectedStage]);
 
-  // Dynamic list of distinct agents gathered from leads and agent lookup
-  const availableAgents = useMemo(() => {
-    const agentMap = new Map<number, string>();
+  // Agent / Source options: the web builds them from ALL pipeline leads. The API returns the filtered
+  // result, so remember every agent and source seen — otherwise picking an agent hides all the others.
+  const [seenOptions, setSeenOptions] = useState<{ groups: unknown; agents: Map<number, string>; sources: Set<string> }>(() => ({
+    groups: null,
+    agents: new Map(),
+    sources: new Set(),
+  }));
+  if (seenOptions.groups !== pipelineGroups) {
+    const agents = new Map(seenOptions.agents);
+    const sources = new Set(seenOptions.sources);
     pipelineGroups.forEach((g) => {
       (g.leads || []).forEach((l) => {
         const id = l.executiveId || l.assignedToAgentId;
-        const rawName =
-          (l as any).agentName ||
-          l.assignedToAgentName ||
-          (l as any).executiveName ||
-          (id ? agentLookup[id] : undefined);
-
-        const name = (rawName && typeof rawName === 'string' && !rawName.toLowerCase().startsWith('agent #'))
-          ? rawName.trim()
-          : undefined;
-
-        if (id && id > 0 && name && !agentMap.has(id)) {
-          agentMap.set(id, name);
-        }
+        const rawName = (l as any).agentName || l.assignedToAgentName || (l as any).executiveName;
+        const name =
+          rawName && typeof rawName === 'string' && rawName !== 'Unassigned' && !rawName.toLowerCase().startsWith('agent #')
+            ? rawName.trim()
+            : undefined;
+        if (id && id > 0 && name) agents.set(id, name);
+        if (l.source && l.source.trim()) sources.add(l.source.trim());
       });
     });
-    return Array.from(agentMap.entries()).map(([id, name]) => ({ id, name }));
-  }, [pipelineGroups, agentLookup]);
-
-  // Dynamic list of distinct sources
-  const availableSources = useMemo(() => {
-    const srcSet = new Set<string>(STANDARD_SOURCES);
-    pipelineGroups.forEach((g) => {
-      (g.leads || []).forEach((l) => {
-        if (l.source && l.source.trim()) {
-          srcSet.add(l.source.trim());
-        }
-      });
-    });
-    return Array.from(srcSet);
-  }, [pipelineGroups]);
+    setSeenOptions({ groups: pipelineGroups, agents, sources });
+  }
+  const availableAgents = useMemo(
+    () => Array.from(seenOptions.agents.entries()).map(([id, name]) => ({ id, name })).sort((a, b) => a.name.localeCompare(b.name)),
+    [seenOptions.agents]
+  );
+  const availableSources = useMemo(
+    () => ['All', ...Array.from(seenOptions.sources).sort((a, b) => a.localeCompare(b))],
+    [seenOptions.sources]
+  );
 
   // Active filter count
   const activeFilterCount = useMemo(() => {
@@ -351,9 +313,23 @@ export default function SalesPipelineScreen() {
 
     if (oldStage.trim().toLowerCase() === targetStage.trim().toLowerCase()) return;
 
-    const success = await updateLeadStage(lead.leadId, targetStage);
+    if (requiresStageReason(targetStage)) {
+      setReasonText('');
+      setReasonPrompt({ lead, fromStage: oldStage, toStage: targetStage });
+      return;
+    }
+    await performMove(lead, oldStage, targetStage);
+  };
+
+  const performMove = async (lead: LeadItem, oldStage: string, targetStage: string, stageReason?: string) => {
+    const success = await updateLeadStage(lead.leadId, targetStage, stageReason);
     if (success) {
       if (undoTimeoutRef.current) clearTimeout(undoTimeoutRef.current);
+      // Undo back into a reason-required stage would need a new reason, so it is not offered
+      if (requiresStageReason(oldStage)) {
+        setUndoState(null);
+        return;
+      }
       setUndoState({
         leadId: lead.leadId,
         leadName: lead.fullName || lead.name || 'Lead',
@@ -365,8 +341,23 @@ export default function SalesPipelineScreen() {
         setUndoState(null);
       }, 6000);
     } else {
-      Alert.alert('Stage Move Failed', 'Unable to update lead stage. Please try again.');
+      Alert.alert(
+        'Stage Move Failed',
+        useSalesPipelineStore.getState().stageUpdateError || 'Unable to update lead stage. Please try again.'
+      );
     }
+  };
+
+  const handleConfirmReason = async () => {
+    if (!reasonPrompt) return;
+    const reason = reasonText.trim();
+    if (!reason) {
+      Alert.alert('Reason required', `Please enter why this lead is "${reasonPrompt.toStage}".`);
+      return;
+    }
+    const { lead, fromStage, toStage } = reasonPrompt;
+    setReasonPrompt(null);
+    await performMove(lead, fromStage, toStage, reason);
   };
 
   const handleExecuteUndo = async () => {
@@ -449,6 +440,21 @@ export default function SalesPipelineScreen() {
 
   return (
     <View style={[styles.container, { backgroundColor: bgColor }]}>
+      {/* Same header as Leads: back · title · filter · search */}
+      <ScreenHeader
+        title="Sales Pipeline"
+        subtitle={`${shownLeadsCount} of ${totalLeadsCount} leads shown`}
+        actions={[
+          { key: 'filter', icon: Filter, label: 'Filters', onPress: openFilterModal, active: activeFilterCount > 0, badge: activeFilterCount || undefined },
+        ]}
+        search={{
+          value: searchInput,
+          onChangeText: handleSearchChange,
+          onSubmit: handleSearchSubmit,
+          onClear: handleClearSearch,
+          placeholder: 'Search by lead name or phone',
+        }}
+      />
       <ScrollView
         ref={scrollViewRef}
         style={{ flex: 1 }}
@@ -456,95 +462,21 @@ export default function SalesPipelineScreen() {
         showsVerticalScrollIndicator={false}
         refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor={brandCol} colors={[brandCol]} />}
       >
-        {/* ── Screen Header (Web Parity: Title, Subtitle & Counter) ── */}
-        <View style={styles.screenHeader}>
-          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
-            {router.canGoBack() && (
-              <TouchableOpacity
-                onPress={() => router.back()}
-                style={[styles.backBtn, { backgroundColor: cardBg, borderColor: borderCol }]}
-                hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
-              >
-                <ArrowLeft size={18} color={textColor} />
-              </TouchableOpacity>
-            )}
-            <View style={{ flex: 1 }}>
-              <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
-                <Text style={[styles.title, { color: textColor }]}>Sales Pipeline</Text>
-                <View style={[styles.countBadge, { backgroundColor: isDark ? '#252840' : '#e2e8f0' }]}>
-                  <Text style={[styles.countBadgeText, { color: subTextColor }]}>
-                    {shownLeadsCount} of {totalLeadsCount} leads shown
-                  </Text>
-                </View>
-              </View>
-            </View>
-          </View>
-        </View>
-
-        {/* ── Filter Bar: Search, Filter Button & Clear Filters (Web Parity) ── */}
-        <View style={styles.filterBar}>
-          <TouchableOpacity
-            onPress={openFilterModal}
-            style={[
-              styles.filterBtn,
-              {
-                backgroundColor: activeFilterCount > 0 ? (isDark ? '#064e3b' : '#ecfdf5') : cardBg,
-                borderColor: activeFilterCount > 0 ? brandCol : borderCol,
-              },
-            ]}
-            activeOpacity={0.7}
-          >
-            <Filter size={15} color={activeFilterCount > 0 ? brandCol : subTextColor} />
-            <Text
-              style={[
-                styles.filterBtnText,
-                { color: activeFilterCount > 0 ? brandCol : textColor },
-              ]}
-            >
-              {activeFilterCount > 0 ? `Filters (${activeFilterCount})` : 'Filters'}
-            </Text>
-            <ChevronDown size={14} color={activeFilterCount > 0 ? brandCol : subTextColor} />
-          </TouchableOpacity>
-
-          {/* Search Box */}
-          <View style={[styles.searchBox, { backgroundColor: cardBg, borderColor: borderCol }]}>
-            <Search size={16} color={subTextColor} />
-            <TextInput
-              style={[styles.searchInput, { color: textColor }]}
-              placeholder="Search by lead name or phone"
-              placeholderTextColor={subTextColor}
-              value={searchInput}
-              onChangeText={handleSearchChange}
-              onSubmitEditing={handleSearchSubmit}
-              returnKeyType="search"
-            />
-            {searchInput !== '' && (
-              <TouchableOpacity onPress={handleClearSearch} hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}>
-                <X size={15} color={subTextColor} />
-              </TouchableOpacity>
-            )}
-          </View>
-
-          {/* Clear Filters Button */}
-          {hasActiveFilters && (
-            <TouchableOpacity
-              onPress={resetAllFilters}
-              style={[styles.clearBtn, { backgroundColor: inputBg, borderColor: borderCol }]}
-              activeOpacity={0.7}
-            >
-              <RotateCcw size={13} color={subTextColor} />
-              <Text style={[styles.clearBtnText, { color: subTextColor }]}>Clear</Text>
-            </TouchableOpacity>
-          )}
-        </View>
-
         {/* ── Quick Active Filter Chips ── */}
         {hasActiveFilters && (
           <View style={styles.chipsSection}>
             <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.chipsScroll}>
+              <TouchableOpacity
+                onPress={resetAllFilters}
+                style={[styles.chipPill, { backgroundColor: isDark ? '#7f1d1d33' : '#fef2f2', borderColor: '#ef4444' }]}
+                accessibilityLabel="Clear all filters"
+              >
+                <RotateCcw size={12} color="#ef4444" />
+                <Text style={[styles.chipText, { color: '#ef4444', fontWeight: '700' }]}>Clear all</Text>
+              </TouchableOpacity>
               {search.trim() !== '' && (
                 <View style={[styles.chipPill, { backgroundColor: cardBg, borderColor: borderCol }]}>
-                  <Text style={[styles.chipText, { color: textColor }]}>Search: "{search}"</Text>
+                  <Text style={[styles.chipText, { color: textColor }]}>{`Search: “${search}”`}</Text>
                   <TouchableOpacity onPress={handleClearSearch} hitSlop={{ top: 6, bottom: 6, left: 6, right: 6 }}>
                     <X size={13} color={subTextColor} />
                   </TouchableOpacity>
@@ -668,7 +600,7 @@ export default function SalesPipelineScreen() {
                     key={lead.leadId}
                     lead={lead}
                     agentLookup={agentLookup}
-                    onMoveStage={handleOpenMoveModal}
+                    onMoveStage={canEdit('SalesPipelines') ? handleOpenMoveModal : undefined}
                   />
                 ))}
 
@@ -968,6 +900,45 @@ export default function SalesPipelineScreen() {
         </View>
       </Modal>
 
+      {/* ── Stage reason (web: Junk / Dummy Lead / No Requirement) ── */}
+      <Modal visible={!!reasonPrompt} transparent animationType="fade" onRequestClose={() => setReasonPrompt(null)}>
+        <View style={styles.modalOverlay}>
+          <View style={[styles.modalCard, { backgroundColor: cardBg, borderColor: borderCol }]}>
+            <Text style={[styles.modalTitle, { color: textColor }]}>{`Reason for “${reasonPrompt?.toStage ?? ''}”`}</Text>
+            <Text style={{ fontSize: 12, color: subTextColor, marginTop: 4, marginBottom: 10 }} numberOfLines={1}>
+              {reasonPrompt?.lead.fullName || reasonPrompt?.lead.name} (Lead #{reasonPrompt?.lead.leadId})
+            </Text>
+            <TextInput
+              value={reasonText}
+              onChangeText={setReasonText}
+              placeholder="Enter the reason"
+              placeholderTextColor={subTextColor}
+              multiline
+              maxLength={1000}
+              style={{
+                height: 96, borderWidth: 1, borderRadius: 8, borderColor: borderCol, backgroundColor: inputBg,
+                color: textColor, paddingHorizontal: 12, paddingTop: 8, fontSize: 13, textAlignVertical: 'top',
+              }}
+            />
+            <View style={{ flexDirection: 'row', justifyContent: 'flex-end', gap: 10, marginTop: 14 }}>
+              <TouchableOpacity
+                onPress={() => setReasonPrompt(null)}
+                style={{ paddingHorizontal: 16, paddingVertical: 9, borderRadius: 8, borderWidth: 1, borderColor: borderCol }}
+              >
+                <Text style={{ color: textColor, fontWeight: '600', fontSize: 13 }}>Cancel</Text>
+              </TouchableOpacity>
+              <TouchableOpacity
+                onPress={handleConfirmReason}
+                disabled={isUpdatingStage}
+                style={{ paddingHorizontal: 16, paddingVertical: 9, borderRadius: 8, backgroundColor: brandCol }}
+              >
+                <Text style={{ color: '#fff', fontWeight: '700', fontSize: 13 }}>Move Lead</Text>
+              </TouchableOpacity>
+            </View>
+          </View>
+        </View>
+      </Modal>
+
       {/* ── Move Lead Stage Modal (Web Parity: Move to...) ── */}
       <Modal visible={isMoveModalOpen} transparent animationType="fade">
         <TouchableOpacity
@@ -1030,85 +1001,10 @@ const styles = StyleSheet.create({
   container: {
     flex: 1,
   },
-  screenHeader: {
-    paddingHorizontal: 16,
-    paddingTop: 16,
-    paddingBottom: 8,
-  },
-  backBtn: {
-    width: 38,
-    height: 38,
-    borderRadius: 12,
-    borderWidth: 1,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  title: {
-    fontSize: 20,
-    fontWeight: '800',
-    letterSpacing: -0.3,
-  },
   subtitle: {
     fontSize: 12,
     marginTop: 3,
     lineHeight: 16,
-  },
-  countBadge: {
-    paddingHorizontal: 8,
-    paddingVertical: 3,
-    borderRadius: 10,
-  },
-  countBadgeText: {
-    fontSize: 11,
-    fontWeight: '600',
-  },
-  filterBar: {
-    paddingHorizontal: 16,
-    paddingTop: 8,
-    flexDirection: 'row',
-    gap: 8,
-    alignItems: 'center',
-  },
-  filterBtn: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    height: 42,
-    borderRadius: 12,
-    borderWidth: 1,
-    paddingHorizontal: 10,
-    gap: 5,
-  },
-  filterBtnText: {
-    fontSize: 12,
-    fontWeight: '600',
-  },
-  searchBox: {
-    flex: 1,
-    flexDirection: 'row',
-    alignItems: 'center',
-    height: 42,
-    borderRadius: 12,
-    borderWidth: 1,
-    paddingHorizontal: 10,
-    gap: 6,
-  },
-  searchInput: {
-    flex: 1,
-    fontSize: 13,
-    paddingVertical: 0,
-  },
-  clearBtn: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 4,
-    height: 42,
-    paddingHorizontal: 10,
-    borderRadius: 12,
-    borderWidth: 1,
-  },
-  clearBtnText: {
-    fontSize: 11.5,
-    fontWeight: '600',
   },
   chipsSection: {
     marginTop: 8,

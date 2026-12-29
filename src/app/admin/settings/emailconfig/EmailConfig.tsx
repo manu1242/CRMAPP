@@ -29,6 +29,8 @@ import {
 import { useRouter } from 'expo-router';
 import { usePermissions } from '../../../../authorization/hooks/usePermission';
 
+import { useAuthStore } from '../../../../auth/store/authStore';
+import PasswordInput from '../../../../auth/components/PasswordInput';
 export default function EmailConfigScreen() {
   const router = useRouter();
   const { isAdmin, isPartner } = usePermissions();
@@ -37,6 +39,7 @@ export default function EmailConfigScreen() {
 
   // Guard: Email settings is purely for Admin
   useEffect(() => {
+    if (!useAuthStore.getState().isAuthenticated) return; // logged out: AuthGuard handles routing
     if (!isAdmin) {
       if (isPartner) {
         router.replace('/admin/PartnerDashboard');
@@ -217,7 +220,7 @@ export default function EmailConfigScreen() {
         </TouchableOpacity>
       </View>
 
-      <ScrollView contentContainerStyle={{ padding: 16, paddingBottom: 160 }}>
+      <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={{ padding: 16, paddingBottom: 160 }}>
         {loading ? (
           <View style={{ paddingVertical: 40, alignItems: 'center' }}>
             <ActivityIndicator size="large" color="#3b82f6" />
@@ -324,13 +327,14 @@ export default function EmailConfigScreen() {
                   }}
                 >
                   <Lock size={16} color={subTextColor} />
-                  <TextInput
+                  <PasswordInput
                     style={{ flex: 1, color: textColor, fontSize: 13 }}
-                    secureTextEntry
                     placeholder="Enter email app password"
                     placeholderTextColor={subTextColor}
                     value={smtpForm.password}
                     onChangeText={(val) => setSmtpForm({ ...smtpForm, password: val })}
+                    containerStyle={{ flex: 1 }}
+                    subject="email password"
                   />
                 </View>
               </View>

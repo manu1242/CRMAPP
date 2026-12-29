@@ -101,6 +101,8 @@ export interface SalesOverviewBookingItem {
   status: string;
   customerName?: string;
   createdOn: string;
+  /** Web 070d3a0: recent bookings are ordered by booking date */
+  bookingDate?: string;
 }
 
 export interface SalesOverviewData {
@@ -124,6 +126,47 @@ export interface TeamMemberPerformanceItem {
   role?: string;
   leadsCount: number;
   bookingsCount: number;
+  // Web team dashboard (070d3a0)
+  newLeadsCount?: number;
+  contactedLeadsCount?: number;
+  droppedLeadsCount?: number;
+  leadsAddedToday?: number;
+  leadsAddedYesterday?: number;
+  leadsWithActivityCount?: number;
+  conversionRate?: number;
+  performanceScore?: number;
+  callsMade?: number;
+  noAnswerCalls?: number;
+  whatsappSent?: number;
+  followupsCompleted?: number;
+  pendingFollowUps?: number;
+  overdueFollowUps?: number;
+  siteVisits?: number;
+  completedVisitsThisMonth?: number;
+  notesThisMonth?: number;
+  stageUpdatesThisMonth?: number;
+  activeDaysThisMonth?: number;
+  elapsedMonthDays?: number;
+  hasBookingTarget?: boolean;
+  bookingTarget?: number;
+  targetBookingsDone?: number;
+  bookingTargetProgress?: number;
+  bookingTargetPeriod?: string;
+}
+
+export interface SiteVisitProjectStat {
+  projectId?: number | null;
+  projectName: string;
+  enquiries: number;
+  visited: number;
+  pending: number;
+}
+
+export interface AgentSiteVisitStat {
+  userId: number;
+  username: string;
+  role?: string;
+  siteVisits: number;
 }
 
 export interface TeamDashboardData {
@@ -132,6 +175,15 @@ export interface TeamDashboardData {
   totalChannelPartners: number;
   teamPerformance: TeamMemberPerformanceItem[];
   topPerformers: TeamMemberPerformanceItem[];
+  siteVisitProjectStats: SiteVisitProjectStat[];
+}
+
+export type TeamDashboardCard = 'team-performance' | 'agent-visits' | 'project-visits';
+
+export interface TeamDashboardPeriodData {
+  teamPerformance?: TeamMemberPerformanceItem[];
+  agents?: AgentSiteVisitStat[];
+  projects?: SiteVisitProjectStat[];
 }
 
 export interface MilestoneItem {
@@ -185,6 +237,8 @@ export interface RawDashboardResponse {
   overview?: DashboardOverview;
   totalLeads?: number;
   facebookLeads?: number;
+  leads99Acres?: number;
+  magicBricksLeads?: number;
   totalRevenue?: number;
   totalExpenses?: number;
   totalProfit?: number;
@@ -207,6 +261,9 @@ export interface DashboardData {
   overview: DashboardOverview;
   totalLeads: number;
   facebookLeads: number;
+  /** Web AdminDashboard (070d3a0): sources starting with 99acres / magicbricks */
+  leads99Acres: number;
+  magicBricksLeads: number;
   totalRevenue: number;
   totalExpenses: number;
   totalProfit: number;
@@ -243,6 +300,8 @@ export const dashboardService = {
 
     const totalLeads = raw.totalLeads ?? overview.totalLeads ?? 0;
     const facebookLeads = raw.facebookLeads ?? overview.facebookLeads ?? 0;
+    const leads99Acres = raw.leads99Acres ?? overview.leads99Acres ?? 0;
+    const magicBricksLeads = raw.magicBricksLeads ?? overview.magicBricksLeads ?? 0;
     const totalRevenue = raw.totalRevenue ?? overview.totalRevenue ?? 0;
     const totalExpenses = raw.totalExpenses ?? overview.totalExpenses ?? 0;
     const totalProfit = raw.totalProfit ?? overview.totalProfit ?? (totalRevenue - totalExpenses);
@@ -261,6 +320,8 @@ export const dashboardService = {
       overview,
       totalLeads,
       facebookLeads,
+      leads99Acres,
+      magicBricksLeads,
       totalRevenue,
       totalExpenses,
       totalProfit,
@@ -311,11 +372,15 @@ export const dashboardService = {
     return (res as any)?.data ?? (res as any) ?? {};
   },
 
-  getSalesOverview: async (signal?: AbortSignal): Promise<SalesOverviewData> => {
+  getSalesOverview: async (
+    signal?: AbortSignal,
+    range?: { startDate?: string; endDate?: string }
+  ): Promise<SalesOverviewData> => {
+    const params = range?.startDate && range?.endDate ? { startDate: range.startDate, endDate: range.endDate } : undefined;
     try {
       const res = await apiClient.get<ApiResponse<SalesOverviewData>>(
         API_ENDPOINTS.DASHBOARD.SALES_OVERVIEW,
-        undefined,
+        params,
         { signal }
       );
       const data = (res as any)?.data ?? (res as any) ?? {};
@@ -358,6 +423,7 @@ export const dashboardService = {
         totalChannelPartners: data.totalChannelPartners ?? 0,
         teamPerformance: Array.isArray(data.teamPerformance) ? data.teamPerformance : [],
         topPerformers: Array.isArray(data.topPerformers) ? data.topPerformers : [],
+        siteVisitProjectStats: Array.isArray(data.siteVisitProjectStats) ? data.siteVisitProjectStats : [],
       };
     } catch {
       const res = await apiClient.get<any>('/Home/GetTeamDashboardData', undefined, { signal });
@@ -368,8 +434,29 @@ export const dashboardService = {
         totalChannelPartners: data.totalChannelPartners ?? 0,
         teamPerformance: Array.isArray(data.teamPerformance) ? data.teamPerformance : [],
         topPerformers: Array.isArray(data.topPerformers) ? data.topPerformers : [],
+        siteVisitProjectStats: Array.isArray(data.siteVisitProjectStats) ? data.siteVisitProjectStats : [],
       };
     }
+  },
+
+  /** Web GetTeamDashboardPeriodData: one card's data for a date range (no dates = all time). */
+  getTeamDashboardPeriod: async (
+    card: TeamDashboardCard,
+    startDate?: string,
+    endDate?: string,
+    signal?: AbortSignal
+  ): Promise<TeamDashboardPeriodData> => {
+    const params: Record<string, string> = { card };
+    if (startDate && endDate) {
+      params.startDate = startDate;
+      params.endDate = endDate;
+    }
+    const res = await apiClient.get<ApiResponse<TeamDashboardPeriodData>>(
+      API_ENDPOINTS.DASHBOARD.TEAM_DASHBOARD_PERIOD,
+      params,
+      { signal }
+    );
+    return (res as any)?.data ?? {};
   },
 
   getMilestoneTracking: async (search?: string, signal?: AbortSignal): Promise<MilestoneTrackingData> => {

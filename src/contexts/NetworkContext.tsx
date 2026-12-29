@@ -31,9 +31,11 @@ export const NetworkProvider: React.FC<{ children: React.ReactNode }> = ({ child
     });
 
     const unsubscribe = NetInfo.addEventListener((netState: NetInfoState) => {
+      // null = "not checked yet" (common on Android right after launch / network switch) — treat it as
+      // reachable instead of flashing the offline banner; only an explicit false means no internet.
       setState({
-        isConnected: netState.isConnected ?? false,
-        isInternetReachable: netState.isInternetReachable ?? false,
+        isConnected: netState.isConnected ?? true,
+        isInternetReachable: netState.isInternetReachable ?? true,
         connectionType: netState.type,
       });
     });

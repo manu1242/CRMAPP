@@ -19,6 +19,12 @@ import {
   UserPlus,
   Star,
   ChevronDown,
+  Check,
+  Handshake,
+  BadgeCheck,
+  Pencil,
+  Copy,
+  Eye,
 } from 'lucide-react-native';
 import { useTheme } from '../../contexts/ThemeContext';
 import { getAdminTheme } from '../../theme/adminTheme';
@@ -26,6 +32,8 @@ import { LeadItem } from '../models/LeadTypes';
 import LeadStatusBadge from './LeadStatusBadge';
 import LeadAssignmentModal from './LeadAssignmentModal';
 import LeadStageModal from './LeadStageModal';
+import type { LeadPageMeta } from '../services/LeadActionsService';
+import { usePermissionStore } from '../../authorization/store/permissionStore';
 
 interface LeadCardProps {
   lead: LeadItem;
@@ -33,6 +41,21 @@ interface LeadCardProps {
   canEditStage?: boolean;
   onAssignmentChange?: (leadId: number, agentId: number | null, agentName: string) => void;
   onStageChange?: (leadId: number, newStage: string) => void;
+  /** Web Leads page permission flags (Source column, registration, handover) */
+  meta?: LeadPageMeta | null;
+  /** Selection mode (bulk export / delete) */
+  selectable?: boolean;
+  selected?: boolean;
+  onToggleSelect?: (lead: LeadItem) => void;
+  onLongPress?: (lead: LeadItem) => void;
+  /** Call pressed — the screen logs the call and asks for the outcome (web RecordLeadCall / SaveCallOutcome) */
+  onCall?: (lead: LeadItem) => void;
+  onEditRegistration?: (lead: LeadItem) => void;
+  onReadyToBook?: (lead: LeadItem) => void;
+  onAssignHandover?: (lead: LeadItem) => void;
+  /** Web: tapping the interested project / source adds it as a filter pill on the Leads list */
+  onProjectPress?: (project: string) => void;
+  onSourcePress?: (source: string) => void;
 }
 
 const AVATAR_PALETTES = [
@@ -69,8 +92,20 @@ export default function LeadCard({
   canEditStage = true,
   onAssignmentChange,
   onStageChange,
+  meta,
+  selectable = false,
+  selected = false,
+  onToggleSelect,
+  onLongPress,
+  onCall,
+  onEditRegistration,
+  onReadyToBook,
+  onAssignHandover,
+  onProjectPress,
+  onSourcePress,
 }: LeadCardProps) {
   const router = useRouter();
+  const canSeeAgentTracking = usePermissionStore((st) => st.canSeeRoute('/admin/teammanagement/AgentLeadTracking'));
   const { isDark } = useTheme();
   const adminTheme = getAdminTheme(isDark);
 
@@ -95,6 +130,7 @@ export default function LeadCard({
   }, [lead.assignedToAgentName, (lead as any).assignedAgentName, (lead as any).executiveName]);
 
   const isAssigned = !!(lead.assignedToAgentId || (assignedAgentName && assignedAgentName !== 'Unassigned'));
+  const canOpenAgent = canSeeAgentTracking && !!lead.assignedToAgentId;
 
   const cardBg = adminTheme.cardBg;
   const textColor = adminTheme.textPrimary;
@@ -115,8 +151,30 @@ export default function LeadCard({
 
   const handleCall = (e: any) => {
     e?.stopPropagation();
-    if (cleanPhone) Linking.openURL(`tel:${cleanPhone}`);
+    if (!cleanPhone) return;
+    if (onCall) onCall(lead);
+    else Linking.openURL(`tel:${cleanPhone}`);
   };
+
+  // Web parity: Source column only with the "View source" permission
+  const showSource = meta ? meta.canViewSource : true;
+  // Partner handover (web: partner team → "Mark Ready to Book"; Admin → "Assign to Agent" on Ready-to-Book leads)
+  const handover = lead.handoverStatus || 'Partner';
+  const handoverLocked = !!meta?.isPartnerTeam && (handover === 'ReadyToBook' || handover === 'HandedOver');
+  // A colleague's lead (web "View all"): shown, but nothing on it can be changed
+  const canManage = lead.canManageLead !== false;
+  const duplicateCount = lead.duplicateGroupSize ?? 0;
+  const canReadyToBook = canManage && !!meta?.isPartnerTeam && handover === 'Partner' && !!onReadyToBook && !!meta?.canEdit;
+  const canAssignHandover = !!meta?.isAdmin && handover === 'ReadyToBook' && !!onAssignHandover;
+  // Only the Leads list API returns the registration status (screens that pass `meta`)
+  const showRegistration = !!meta;
+  const registration = lead.leadRegistrationStatus || 'Not Registered';
+  // Grid of 2 columns: the follow-up cell spans the row when it would be alone
+  // Cells before follow-up: project, location, assigned, created (+ source, registration)
+  const followUpFull = (4 + (showSource ? 1 : 0) + (showRegistration ? 1 : 0)) % 2 === 0;
+  const canEditRegistration = canManage && !!meta?.canEditRegistration && !handoverLocked && !!onEditRegistration;
+  const registrationTint =
+    registration === 'Registered' ? '#059669' : registration === 'Not Registered' || registration === 'Not supported' ? '#64748b' : '#d97706';
 
   const handleWhatsApp = (e: any) => {
     e?.stopPropagation();
@@ -135,21 +193,36 @@ export default function LeadCard({
     <>
       <TouchableOpacity
         activeOpacity={0.85}
-        onPress={() => router.push(`/admin/leads/${lead.leadId}`)}
+        onPress={() => (selectable && onToggleSelect ? onToggleSelect(lead) : router.push(`/admin/leads/${lead.leadId}`))}
+        onLongPress={onLongPress ? () => onLongPress(lead) : undefined}
+        delayLongPress={350}
+        accessibilityState={selectable ? { selected } : undefined}
         style={[
           styles.card,
           {
             backgroundColor: cardBg,
-            borderColor: borderCol,
+            borderColor: selected ? adminTheme.brand : borderCol,
           },
+          selected && { borderWidth: 1.5 },
         ]}
       >
         {/* Top Header: Avatar + Info + Badges */}
         <View style={styles.headerRow}>
           <View style={styles.profileSection}>
-            <View style={[styles.avatar, { backgroundColor: avatarStyle.bg }]}>
-              <Text style={[styles.avatarText, { color: avatarStyle.text }]}>{initial}</Text>
-            </View>
+            {selectable ? (
+              <View
+                style={[
+                  styles.selectBox,
+                  { borderColor: selected ? adminTheme.brand : borderCol, backgroundColor: selected ? adminTheme.brand : 'transparent' },
+                ]}
+              >
+                {selected ? <Check size={14} color="#ffffff" /> : null}
+              </View>
+            ) : (
+              <View style={[styles.avatar, { backgroundColor: avatarStyle.bg }]}>
+                <Text style={[styles.avatarText, { color: avatarStyle.text }]}>{initial}</Text>
+              </View>
+            )}
             <View style={styles.nameMeta}>
               <Text style={[styles.leadName, { color: textColor }]} numberOfLines={1}>
                 {leadName}
@@ -162,6 +235,18 @@ export default function LeadCard({
                   <View style={styles.ratingChip}>
                     <Star size={11} color="#f59e0b" fill="#f59e0b" />
                     <Text style={styles.ratingText}>{lead.rating}</Text>
+                  </View>
+                ) : null}
+                {duplicateCount > 1 ? (
+                  <View style={styles.flagChip} accessibilityLabel={`${duplicateCount} leads share this phone number`}>
+                    <Copy size={10} color="#d97706" />
+                    <Text style={[styles.flagText, { color: '#d97706' }]}>{duplicateCount} with this number</Text>
+                  </View>
+                ) : null}
+                {!canManage ? (
+                  <View style={styles.flagChip}>
+                    <Eye size={10} color={subTextColor} />
+                    <Text style={[styles.flagText, { color: subTextColor }]}>View only</Text>
                   </View>
                 ) : null}
               </View>
@@ -235,9 +320,45 @@ export default function LeadCard({
         {/* Labeled fields — same titles/values as web Leads list */}
         <View style={styles.infoGrid}>
           <View style={styles.infoCell}>
-            <Text style={[styles.infoLabel, { color: subTextColor }]}>SOURCE</Text>
-            <Text style={[styles.infoValue, { color: textColor }]} numberOfLines={1}>{sourceText}</Text>
+            <Text style={[styles.infoLabel, { color: subTextColor }]}>INTERESTED PROJECT</Text>
+            {lead.interestedProject ? (
+              <TouchableOpacity
+                disabled={!onProjectPress || selectable}
+                onPress={(e) => {
+                  e.stopPropagation();
+                  onProjectPress?.(lead.interestedProject!);
+                }}
+                accessibilityLabel={`Filter leads by project ${lead.interestedProject}`}
+                hitSlop={6}
+              >
+                <Text style={[styles.infoValue, styles.filterLink]} numberOfLines={1}>{lead.interestedProject}</Text>
+                {lead.interestedProjectLocation ? (
+                  <Text style={[styles.infoSub, { color: subTextColor }]} numberOfLines={1}>{lead.interestedProjectLocation}</Text>
+                ) : null}
+              </TouchableOpacity>
+            ) : (
+              <Text style={[styles.infoValue, { color: subTextColor }]}>-</Text>
+            )}
           </View>
+          {showSource ? (
+            <View style={styles.infoCell}>
+              <Text style={[styles.infoLabel, { color: subTextColor }]}>SOURCE</Text>
+              {lead.source && onSourcePress && !selectable ? (
+                <TouchableOpacity
+                  onPress={(e) => {
+                    e.stopPropagation();
+                    onSourcePress(lead.source);
+                  }}
+                  accessibilityLabel={`Filter leads by source ${sourceText}`}
+                  hitSlop={6}
+                >
+                  <Text style={[styles.infoValue, styles.filterLink]} numberOfLines={1}>{sourceText}</Text>
+                </TouchableOpacity>
+              ) : (
+                <Text style={[styles.infoValue, { color: textColor }]} numberOfLines={1}>{sourceText}</Text>
+              )}
+            </View>
+          ) : null}
           <View style={styles.infoCell}>
             <Text style={[styles.infoLabel, { color: subTextColor }]}>LOCATION</Text>
             <View style={styles.infoValueRow}>
@@ -248,20 +369,36 @@ export default function LeadCard({
           <View style={styles.infoCell}>
             <Text style={[styles.infoLabel, { color: subTextColor }]}>ASSIGNED TO</Text>
             {isAssigned ? (
-              <TouchableOpacity
-                disabled={!canAssign}
-                onPress={(e) => {
-                  e.stopPropagation();
-                  setAssignModalOpen(true);
-                }}
-                style={styles.agentButton}
-              >
-                <UserCheck size={12} color="#059669" />
-                <Text style={styles.agentText} numberOfLines={1}>
-                  {assignedAgentName}
-                </Text>
-                {canAssign ? <ChevronDown size={11} color="#059669" /> : null}
-              </TouchableOpacity>
+              <View style={styles.agentRow}>
+                {/* Web: the agent's name links to Agent Lead Tracking for that agent; the pencil reassigns */}
+                <TouchableOpacity
+                  disabled={!canOpenAgent || selectable}
+                  onPress={(e) => {
+                    e.stopPropagation();
+                    router.push(`/admin/teammanagement/AgentLeadTracking?executiveId=${lead.assignedToAgentId}` as any);
+                  }}
+                  style={[styles.agentButton, { flexShrink: 1 }]}
+                  accessibilityLabel={`Open ${assignedAgentName}`}
+                >
+                  <UserCheck size={12} color="#059669" />
+                  <Text style={[styles.agentText, canOpenAgent && styles.agentLink]} numberOfLines={1}>
+                    {assignedAgentName}
+                  </Text>
+                </TouchableOpacity>
+                {canAssign ? (
+                  <TouchableOpacity
+                    onPress={(e) => {
+                      e.stopPropagation();
+                      setAssignModalOpen(true);
+                    }}
+                    hitSlop={8}
+                    accessibilityLabel="Change assigned agent"
+                    style={styles.agentEdit}
+                  >
+                    <Pencil size={11} color="#059669" />
+                  </TouchableOpacity>
+                ) : null}
+              </View>
             ) : (
               <TouchableOpacity
                 disabled={!canAssign}
@@ -281,7 +418,27 @@ export default function LeadCard({
             <Text style={[styles.infoLabel, { color: subTextColor }]}>CREATED</Text>
             <Text style={[styles.infoValue, { color: textColor }]} numberOfLines={1}>{formattedDate}</Text>
           </View>
-          <View style={[styles.infoCell, styles.infoCellFull]}>
+          {showRegistration ? (
+          <View style={styles.infoCell}>
+            <Text style={[styles.infoLabel, { color: subTextColor }]}>REGISTRATION</Text>
+            <TouchableOpacity
+              disabled={!canEditRegistration}
+              onPress={(e) => {
+                e.stopPropagation();
+                onEditRegistration?.(lead);
+              }}
+              style={styles.infoValueRow}
+              accessibilityLabel={`Lead registration: ${registration}`}
+            >
+              <BadgeCheck size={11} color={registrationTint} />
+              <Text style={[styles.infoValue, { color: registrationTint, flexShrink: 1 }]} numberOfLines={1}>
+                {registration}
+              </Text>
+              {canEditRegistration ? <ChevronDown size={11} color={registrationTint} /> : null}
+            </TouchableOpacity>
+          </View>
+          ) : null}
+          <View style={[styles.infoCell, followUpFull && styles.infoCellFull]}>
             <Text style={[styles.infoLabel, { color: subTextColor }]}>NEXT FOLLOW-UP</Text>
             <View style={styles.infoValueRow}>
               {lead.followUpDate ? <CalendarCheck size={11} color="#d97706" /> : null}
@@ -291,6 +448,45 @@ export default function LeadCard({
             </View>
           </View>
         </View>
+
+        {/* Partner handover (web Leads page actions) */}
+        {handover === 'ReadyToBook' || handover === 'HandedOver' || canReadyToBook ? (
+          <View style={[styles.handoverRow, { borderTopColor: borderCol }]}>
+            {handover === 'ReadyToBook' || handover === 'HandedOver' ? (
+              <View style={styles.infoValueRow}>
+                <Handshake size={12} color="#7c3aed" />
+                <Text style={[styles.infoValue, { color: '#7c3aed' }]}>
+                  {handover === 'ReadyToBook' ? 'Ready to book · with Admin' : 'Handed over'}
+                </Text>
+              </View>
+            ) : (
+              <View />
+            )}
+            {canReadyToBook ? (
+              <TouchableOpacity
+                onPress={(e) => {
+                  e.stopPropagation();
+                  onReadyToBook?.(lead);
+                }}
+                style={[styles.handoverBtn, { borderColor: '#7c3aed' }]}
+              >
+                <Handshake size={12} color="#7c3aed" />
+                <Text style={[styles.handoverBtnText, { color: '#7c3aed' }]}>Mark ready to book</Text>
+              </TouchableOpacity>
+            ) : canAssignHandover ? (
+              <TouchableOpacity
+                onPress={(e) => {
+                  e.stopPropagation();
+                  onAssignHandover?.(lead);
+                }}
+                style={[styles.handoverBtn, { borderColor: '#7c3aed' }]}
+              >
+                <UserPlus size={12} color="#7c3aed" />
+                <Text style={[styles.handoverBtnText, { color: '#7c3aed' }]}>Assign to agent</Text>
+              </TouchableOpacity>
+            ) : null}
+          </View>
+        ) : null}
       </TouchableOpacity>
 
       {/* Stage Editor Modal */}
@@ -328,6 +524,39 @@ export default function LeadCard({
 }
 
 const styles = StyleSheet.create({
+  flagChip: { flexDirection: 'row', alignItems: 'center', gap: 3 },
+  flagText: { fontSize: 11, fontWeight: '600' },
+  selectBox: {
+    width: 26,
+    height: 26,
+    borderRadius: 8,
+    borderWidth: 1.5,
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginRight: 2,
+  },
+  handoverRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    borderTopWidth: 1,
+    marginTop: 10,
+    paddingTop: 10,
+    gap: 8,
+  },
+  handoverBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    borderWidth: 1,
+    borderRadius: 10,
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+  },
+  handoverBtnText: {
+    fontSize: 12,
+    fontWeight: '700',
+  },
   card: {
     borderRadius: 16,
     borderWidth: 1,
@@ -525,6 +754,28 @@ const styles = StyleSheet.create({
     fontSize: 12,
     fontWeight: '400',
     flexShrink: 1,
+  },
+  agentRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+  },
+  agentLink: {
+    textDecorationLine: 'underline',
+  },
+  agentEdit: {
+    padding: 3,
+    borderRadius: 6,
+    backgroundColor: 'rgba(5, 150, 105, 0.12)',
+  },
+  /** Tappable value that adds a Leads filter pill (web project / source filter triggers) */
+  filterLink: {
+    color: '#2563eb',
+    fontWeight: '600',
+  },
+  infoSub: {
+    fontSize: 10.5,
+    marginTop: 1,
   },
   infoValueRow: {
     flexDirection: 'row',

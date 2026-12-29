@@ -1,4 +1,5 @@
 import { useShallow } from 'zustand/react/shallow';
+import { displayName, hasFullName } from '../../../utils/displayName';
 import React, { useState, useEffect, useCallback, useRef } from 'react';
 import {
   View,
@@ -42,6 +43,7 @@ import {
   FileText,
   Edit2,
   Trash2,
+  Eye,
 } from 'lucide-react-native';
 import {
   userManagementService,
@@ -57,6 +59,8 @@ import { usePermissions } from '../../../authorization/hooks/usePermission';
 import { useDashboardTabStore } from '../../../admin/store/useDashboardTabStore';
 import { resetNavigationLock } from '../../../navigation/safeNavigation';
 import { queryClient } from '../../../api/queryClient';
+import ScreenHeader from '../../../admin/components/ScreenHeader';
+import FilterSheet from '../../../admin/components/FilterSheet';
 
 const MONTHS_LIST = [
   'January',
@@ -81,12 +85,16 @@ export default function ManageUsers() {
   const { user, isAdmin, isSuperAdmin, isPartner, hasModuleAccess, can } = usePermissions();
 
   const canAccessUserMgmt = isAdmin || isSuperAdmin || isPartner || hasModuleAccess('User Management');
-  const canCreateUser = isAdmin || isSuperAdmin || isPartner || can('Create', '/admin/usemanagement/ManageUsers');
-  const canEditUser = isAdmin || isSuperAdmin || isPartner || can('Edit', '/admin/usemanagement/ManageUsers');
-  const canDeleteUser = isAdmin || isSuperAdmin || isPartner || can('Delete', '/admin/usemanagement/ManageUsers');
+  // Web parity: every non-admin role (Partner included) needs the "Manage Users" permission from the web's
+  // Role Management; Agent/Sales can never delete/deactivate (web DeleteUser is Admin/Partner/custom only).
+  const { isAgent } = usePermissions();
+  const canCreateUser = isAdmin || isSuperAdmin || can('Create', '/admin/usemanagement/ManageUsers');
+  const canEditUser = isAdmin || isSuperAdmin || can('Edit', '/admin/usemanagement/ManageUsers');
+  const canDeleteUser = isAdmin || isSuperAdmin || (!isAgent && can('Delete', '/admin/usemanagement/ManageUsers'));
 
   // Guard: Only visible to Admin, Partner, or other roles if Admin explicitly granted access
   useEffect(() => {
+    if (!useAuthStore.getState().isAuthenticated) return; // logged out: AuthGuard handles routing
     if (!canAccessUserMgmt) {
       router.replace('/admin/dashboard');
     }
@@ -130,9 +138,6 @@ export default function ManageUsers() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [searchInput]);
 
-  // Dropdown Modals Visibility
-  const [isRoleDropdownOpen, setIsRoleDropdownOpen] = useState(false);
-  const [isStatusDropdownOpen, setIsStatusDropdownOpen] = useState(false);
 
   // Impersonate Confirmation Popup Modal State
   const [impersonateTargetUser, setImpersonateTargetUser] = useState<UserItem | null>(null);
@@ -153,8 +158,9 @@ export default function ManageUsers() {
   const [attendanceLoading, setAttendanceLoading] = useState(false);
   const [selectedUserForAttendance, setSelectedUserForAttendance] = useState<UserItem | null>(null);
   const [attendanceData, setAttendanceData] = useState<UserAttendanceCalendarResponse | null>(null);
-  const [attendanceMonthIndex, setAttendanceMonthIndex] = useState(6); // Default July
-  const [attendanceYear, setAttendanceYear] = useState(2026);
+  // Opens on the current month (was hard-coded to July 2026)
+  const [attendanceMonthIndex, setAttendanceMonthIndex] = useState(() => new Date().getMonth());
+  const [attendanceYear, setAttendanceYear] = useState(() => new Date().getFullYear());
 
   // Initial fetch and fetch on filter modification
   useEffect(() => {
@@ -215,6 +221,14 @@ export default function ManageUsers() {
     } finally {
       setImpersonatingLoading(false);
     }
+  };
+
+  // Web ManageUsers GetUserDetailsUrl: Agent → agent details, Partner → partner details, anyone else → employee details
+  const openUserDetails = (u: UserItem) => {
+    const role = (u.role || '').toLowerCase();
+    if (role === 'agent' && u.agentDetailsId) router.push(`/admin/teammanagement/AgentDetails?id=${u.agentDetailsId}` as any);
+    else if (role === 'partner' && u.partnerDetailsId) router.push(`/admin/teammanagement/channelpartner/PartnerDetails?id=${u.partnerDetailsId}` as any);
+    else router.push(`/admin/teammanagement/EmployeeDetails?userId=${u.userId}` as any);
   };
 
   // Open Edit User Page
@@ -321,670 +335,175 @@ export default function ManageUsers() {
 
   const allRoleOptions = ['All', ...availableRoles];
   const allStatusOptions = ['All', 'Active', 'Inactive'];
+  const [filterOpen, setFilterOpen] = useState(false);
+  const activeFilterCount = (selectedRole !== 'All' ? 1 : 0) + (selectedStatus !== 'All' ? 1 : 0);
+  const ghostBtn = {
+    flexDirection: 'row' as const,
+    alignItems: 'center' as const,
+    gap: 5,
+    height: 32,
+    paddingHorizontal: 10,
+    borderRadius: 10,
+    borderWidth: 1,
+    borderColor: borderCol,
+  };
 
   return (
     <View style={{ flex: 1, backgroundColor: bgColor }}>
-      {/* Top Header */}
-      <View
-        style={{
-          flexDirection: 'row',
-          alignItems: 'center',
-          paddingHorizontal: 16,
-          paddingTop: 16,
-          paddingBottom: 12,
-          borderBottomWidth: 1,
-          borderBottomColor: borderCol,
-          backgroundColor: cardBg,
-          gap: 12,
-        }}
-      >
-        <TouchableOpacity onPress={() => router.back()} style={{ padding: 4 }}>
-          <ArrowLeft size={22} color={textColor} />
-        </TouchableOpacity>
-        <View style={{ flex: 1 }}>
-          <Text style={{ fontSize: 18, fontWeight: '700', color: textColor }}>
-            Manage Users
-          </Text>
-          <Text style={{ fontSize: 12, color: subTextColor, marginTop: 1 }}>
-            Team members, roles & permissions
-          </Text>
-        </View>
-        {canCreateUser && (
-          <TouchableOpacity
-            onPress={() => router.push('/admin/usemanagement/CreateUser')}
-            style={{
-              width: 36,
-              height: 36,
-              borderRadius: 18,
-              backgroundColor: '#10b981',
-              justifyContent: 'center',
-              alignItems: 'center',
-            }}
-          >
-            <Plus size={18} color="#ffffff" />
-          </TouchableOpacity>
-        )}
-      </View>
+      {/* Shared list header: back · title · + · filter · search · ⋮ */}
+      <ScreenHeader
+        title="Manage Users"
+        subtitle={summary ? `${summary.totalUsers} ${summary.totalUsers === 1 ? 'user' : 'users'}` : 'Team members and roles'}
+        actions={[
+          ...(canCreateUser ? [{ key: 'add', icon: Plus, label: 'Add user', primary: true, onPress: () => router.push('/admin/usemanagement/CreateUser') }] : []),
+          { key: 'filter', icon: Filter, label: 'Filters', onPress: () => setFilterOpen(true), active: activeFilterCount > 0, badge: activeFilterCount || undefined },
+        ]}
+        search={{ value: searchInput, onChangeText: setSearchInput, placeholder: 'Search by name, email, phone...' }}
+      />
+
+      <FilterSheet
+        visible={filterOpen}
+        onClose={() => setFilterOpen(false)}
+        canReset={activeFilterCount > 0}
+        onReset={() => { setSelectedRole('All'); setSelectedStatus('All'); setFilterOpen(false); }}
+        sections={[
+          { key: 'role', title: 'Role', options: allRoleOptions.map((r) => ({ value: r, label: r })), selected: selectedRole, onSelect: setSelectedRole },
+          { key: 'status', title: 'Status', options: allStatusOptions.map((s) => ({ value: s, label: s })), selected: selectedStatus, onSelect: setSelectedStatus },
+        ]}
+      />
 
       <ScrollView
         style={{ flex: 1 }}
-        contentContainerStyle={{ padding: 16, paddingBottom: Math.max(bottomSpacing, 120), flexGrow: 1 }}
-        refreshControl={
-          <RefreshControl refreshing={refreshing} onRefresh={() => fetchUsers(true)} />
-        }
+        contentContainerStyle={{ paddingHorizontal: 16, paddingTop: 4, paddingBottom: Math.max(bottomSpacing, 120), flexGrow: 1 }}
+        refreshControl={<RefreshControl refreshing={refreshing} onRefresh={() => fetchUsers(true)} colors={[adminTheme.brand]} tintColor={adminTheme.brand} />}
+        keyboardShouldPersistTaps="handled"
       >
-        {/* Summary Stats Cards */}
+        {/* Web stats: Total Users · Active · Inactive */}
         {summary && (
-          <View style={{ flexDirection: 'row', gap: 8, marginBottom: 14 }}>
-            <View
-              style={{
-                flex: 1,
-                backgroundColor: cardBg,
-                borderRadius: 12,
-                padding: 12,
-                borderWidth: 1,
-                borderColor: borderCol,
-                alignItems: 'center',
-              }}
-            >
-              <Text style={{ fontSize: 10, fontWeight: '700', color: subTextColor, textTransform: 'uppercase', letterSpacing: 0.5 }}>
-                Total Users
-              </Text>
-              <Text style={{ fontSize: 18, fontWeight: '800', color: '#3b82f6', marginTop: 4 }}>
-                {summary.totalUsers}
-              </Text>
-            </View>
-
-            <View
-              style={{
-                flex: 1,
-                backgroundColor: cardBg,
-                borderRadius: 12,
-                padding: 12,
-                borderWidth: 1,
-                borderColor: borderCol,
-                alignItems: 'center',
-              }}
-            >
-              <Text style={{ fontSize: 10, fontWeight: '700', color: subTextColor, textTransform: 'uppercase', letterSpacing: 0.5 }}>
-                Active
-              </Text>
-              <Text style={{ fontSize: 18, fontWeight: '800', color: '#10b981', marginTop: 4 }}>
-                {summary.activeUsers}
-              </Text>
-            </View>
-
-            <View
-              style={{
-                flex: 1,
-                backgroundColor: cardBg,
-                borderRadius: 12,
-                padding: 12,
-                borderWidth: 1,
-                borderColor: borderCol,
-                alignItems: 'center',
-              }}
-            >
-              <Text style={{ fontSize: 10, fontWeight: '700', color: subTextColor, textTransform: 'uppercase', letterSpacing: 0.5 }}>
-                Inactive
-              </Text>
-              <Text style={{ fontSize: 18, fontWeight: '800', color: '#ef4444', marginTop: 4 }}>
-                {summary.inactiveUsers}
-              </Text>
-            </View>
+          <View style={{ flexDirection: 'row', gap: 8, marginBottom: 12 }}>
+            {[
+              { label: 'TOTAL', value: summary.totalUsers },
+              { label: 'ACTIVE', value: summary.activeUsers },
+              { label: 'INACTIVE', value: summary.inactiveUsers },
+            ].map((s) => (
+              <View key={s.label} style={{ flex: 1, alignItems: 'center', paddingVertical: 12, borderRadius: 14, borderWidth: 1, borderColor: borderCol, backgroundColor: cardBg }}>
+                <Text style={{ fontSize: 17, fontWeight: '800', color: textColor }}>{s.value}</Text>
+                <Text style={{ fontSize: 9, fontWeight: '700', color: subTextColor, marginTop: 3, letterSpacing: 0.3 }}>{s.label}</Text>
+              </View>
+            ))}
           </View>
         )}
 
-        {/* Search & Dropdown Filters Bar */}
-        <View
-          style={{
-            backgroundColor: cardBg,
-            borderRadius: 14,
-            borderWidth: 1,
-            borderColor: borderCol,
-            padding: 12,
-            marginBottom: 16,
-            gap: 10,
-          }}
-        >
-          {/* Search Box */}
-          <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', gap: 10 }}>
-            <View
-              style={{
-                flex: 1,
-                height: 40,
-                borderRadius: 10,
-                borderWidth: 1,
-                borderColor: borderCol,
-                paddingHorizontal: 12,
-                flexDirection: 'row',
-                alignItems: 'center',
-                backgroundColor: bgColor,
-              }}
-            >
-              <Search size={16} color={subTextColor} style={{ marginRight: 8 }} />
-              <TextInput
-                style={{ flex: 1, color: textColor, fontSize: 13 }}
-                placeholder="Search by username, email, phone..."
-                placeholderTextColor={subTextColor}
-                value={searchInput}
-                onChangeText={setSearchInput}
-              />
-              {searchInput ? (
-                <TouchableOpacity onPress={() => setSearchInput('')} style={{ marginRight: 8 }}>
-                  <X size={16} color={subTextColor} />
-                </TouchableOpacity>
-              ) : null}
-            </View>
-            {canCreateUser && (
-              <TouchableOpacity
-                onPress={() => router.push('/admin/usemanagement/CreateUser')}
-                style={{
-                  width: 32,
-                  height: 32,
-                  borderRadius: 16,
-                  backgroundColor: '#10b981',
-                  justifyContent: 'center',
-                  alignItems: 'center',
-                }}
-              >
-                <Plus size={16} color="#ffffff" />
-              </TouchableOpacity>
-            )}
-          </View>
-
-          {/* Dropdown Filters Row */}
-          <View style={{ flexDirection: 'row', gap: 10 }}>
-            {/* Role Dropdown Trigger */}
-            <TouchableOpacity
-              onPress={() => {
-                setIsRoleDropdownOpen(!isRoleDropdownOpen);
-                setIsStatusDropdownOpen(false);
-              }}
-              style={{
-                flex: 1,
-                height: 40,
-                borderRadius: 10,
-                borderWidth: 1,
-                borderColor: isRoleDropdownOpen ? '#3b82f6' : borderCol,
-                paddingHorizontal: 12,
-                backgroundColor: bgColor,
-                flexDirection: 'row',
-                alignItems: 'center',
-                justifyContent: 'space-between',
-              }}
-            >
-              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
-                <Filter size={14} color="#3b82f6" />
-                <Text style={{ fontSize: 12, color: textColor, fontWeight: '600' }}>
-                  Role: <Text style={{ fontWeight: '700', color: '#3b82f6' }}>{selectedRole}</Text>
-                </Text>
-              </View>
-              <ChevronDown size={16} color={subTextColor} />
-            </TouchableOpacity>
-
-            {/* Status Dropdown Trigger */}
-            <TouchableOpacity
-              onPress={() => {
-                setIsStatusDropdownOpen(!isStatusDropdownOpen);
-                setIsRoleDropdownOpen(false);
-              }}
-              style={{
-                flex: 1,
-                height: 40,
-                borderRadius: 10,
-                borderWidth: 1,
-                borderColor: isStatusDropdownOpen ? '#10b981' : borderCol,
-                paddingHorizontal: 12,
-                backgroundColor: bgColor,
-                flexDirection: 'row',
-                alignItems: 'center',
-                justifyContent: 'space-between',
-              }}
-            >
-              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
-                <Filter size={14} color="#10b981" />
-                <Text style={{ fontSize: 12, color: textColor, fontWeight: '600' }}>
-                  Status: <Text style={{ fontWeight: '700', color: '#10b981' }}>{selectedStatus}</Text>
-                </Text>
-              </View>
-              <ChevronDown size={16} color={subTextColor} />
+        {activeFilterCount > 0 && (
+          <View style={{ flexDirection: 'row', justifyContent: 'flex-end', marginBottom: 10 }}>
+            <TouchableOpacity onPress={() => { setSelectedRole('All'); setSelectedStatus('All'); }} hitSlop={8}>
+              <Text style={{ fontSize: 12, fontWeight: '700', color: subTextColor }}>Clear filters</Text>
             </TouchableOpacity>
           </View>
+        )}
 
-          {/* Inline Role Dropdown Panel */}
-          {isRoleDropdownOpen && (
-            <View
-              style={{
-                backgroundColor: cardBg,
-                borderRadius: 12,
-                borderWidth: 1,
-                borderColor: borderCol,
-                padding: 6,
-                marginTop: 4,
-                gap: 2,
-              }}
-            >
-              {allRoleOptions.map((roleOpt) => {
-                const isSelected = selectedRole === roleOpt;
-                return (
-                  <TouchableOpacity
-                    key={roleOpt}
-                    onPress={() => {
-                      setSelectedRole(roleOpt);
-                      setIsRoleDropdownOpen(false);
-                    }}
-                    style={{
-                      paddingVertical: 10,
-                      paddingHorizontal: 12,
-                      borderRadius: 8,
-                      backgroundColor: isSelected ? '#3b82f612' : 'transparent',
-                      flexDirection: 'row',
-                      justifyContent: 'space-between',
-                      alignItems: 'center',
-                    }}
-                  >
-                    <Text
-                      style={{
-                        fontSize: 13,
-                        fontWeight: isSelected ? '700' : '500',
-                        color: isSelected ? '#3b82f6' : textColor,
-                      }}
-                    >
-                      {roleOpt}
-                    </Text>
-                    {isSelected && <Check size={14} color="#3b82f6" />}
-                  </TouchableOpacity>
-                );
-              })}
-            </View>
-          )}
-
-          {/* Inline Status Dropdown Panel */}
-          {isStatusDropdownOpen && (
-            <View
-              style={{
-                backgroundColor: cardBg,
-                borderRadius: 12,
-                borderWidth: 1,
-                borderColor: borderCol,
-                padding: 6,
-                marginTop: 4,
-                gap: 2,
-              }}
-            >
-              {allStatusOptions.map((statusOpt) => {
-                const isSelected = selectedStatus === statusOpt;
-                return (
-                  <TouchableOpacity
-                    key={statusOpt}
-                    onPress={() => {
-                      setSelectedStatus(statusOpt);
-                      setIsStatusDropdownOpen(false);
-                    }}
-                    style={{
-                      paddingVertical: 10,
-                      paddingHorizontal: 12,
-                      borderRadius: 8,
-                      backgroundColor: isSelected ? '#10b98112' : 'transparent',
-                      flexDirection: 'row',
-                      justifyContent: 'space-between',
-                      alignItems: 'center',
-                    }}
-                  >
-                    <Text
-                      style={{
-                        fontSize: 13,
-                        fontWeight: isSelected ? '700' : '500',
-                        color: isSelected ? '#10b981' : textColor,
-                      }}
-                    >
-                      {statusOpt}
-                    </Text>
-                    {isSelected && <Check size={14} color="#10b981" />}
-                  </TouchableOpacity>
-                );
-              })}
-            </View>
-          )}
-        </View>
-
-        {/* User List */}
         {loading ? (
           <View style={{ paddingVertical: 40, alignItems: 'center' }}>
-            <ActivityIndicator size="large" color="#3b82f6" />
+            <ActivityIndicator size="large" color={adminTheme.brand} />
             <Text style={{ marginTop: 12, color: subTextColor, fontSize: 13 }}>Loading users...</Text>
           </View>
         ) : error ? (
-          <View
-            style={{
-              padding: 20,
-              backgroundColor: '#ef444410',
-              borderRadius: 14,
-              alignItems: 'center',
-              borderWidth: 1,
-              borderColor: '#ef444430',
-            }}
-          >
-            <AlertCircle size={32} color="#ef4444" />
-            <Text style={{ color: '#ef4444', fontWeight: '600', marginTop: 8, fontSize: 14 }}>
-              {error}
-            </Text>
-            <TouchableOpacity
-              onPress={() => fetchUsers()}
-              style={{
-                marginTop: 12,
-                backgroundColor: '#ef4444',
-                paddingHorizontal: 16,
-                paddingVertical: 8,
-                borderRadius: 8,
-              }}
-            >
-              <Text style={{ color: '#fff', fontWeight: '600', fontSize: 12 }}>Retry</Text>
+          <View style={{ padding: 24, backgroundColor: cardBg, borderRadius: 16, alignItems: 'center', borderWidth: 1, borderColor: borderCol, gap: 6 }}>
+            <AlertCircle size={30} color={subTextColor} />
+            <Text style={{ color: textColor, fontWeight: '700', fontSize: 14, textAlign: 'center' }}>{error}</Text>
+            <TouchableOpacity onPress={() => fetchUsers()} style={{ marginTop: 8, backgroundColor: adminTheme.brand, paddingHorizontal: 18, height: 40, borderRadius: 12, justifyContent: 'center' }}>
+              <Text style={{ color: '#fff', fontWeight: '700', fontSize: 13 }}>Try again</Text>
             </TouchableOpacity>
           </View>
         ) : users.length === 0 ? (
-          <View
-            style={{
-              padding: 30,
-              backgroundColor: cardBg,
-              borderRadius: 14,
-              alignItems: 'center',
-              borderWidth: 1,
-              borderColor: borderCol,
-            }}
-          >
-            <Users size={36} color={subTextColor} />
-            <Text style={{ color: textColor, fontWeight: '600', marginTop: 10, fontSize: 15 }}>
-              No Users Found
-            </Text>
-            <Text style={{ color: subTextColor, fontSize: 12, marginTop: 4 }}>
-              Try adjusting your search query or dropdown filters
-            </Text>
+          <View style={{ padding: 30, backgroundColor: cardBg, borderRadius: 16, alignItems: 'center', borderWidth: 1, borderColor: borderCol }}>
+            <Users size={34} color={subTextColor} />
+            <Text style={{ color: textColor, fontWeight: '700', marginTop: 10, fontSize: 15 }}>No users found</Text>
+            <Text style={{ color: subTextColor, fontSize: 12, marginTop: 4 }}>Try a different search or filter.</Text>
           </View>
         ) : (
-          <View style={{ gap: 12 }}>
-            {users.map((u) => {
-              const roleBadge = getRoleBadgeStyle(u.role);
-              return (
-                <View
-                  key={u.userId}
-                  style={{
-                    backgroundColor: cardBg,
-                    borderRadius: 14,
-                    borderWidth: 1,
-                    borderColor: borderCol,
-                    padding: 16,
-                  }}
-                >
-                  <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'flex-start' }}>
-                    <View style={{ flexDirection: 'row', gap: 12, flex: 1 }}>
-                      {/* Avatar Circle */}
-                      <View
-                        style={{
-                          width: 44,
-                          height: 44,
-                          borderRadius: 22,
-                          backgroundColor: '#3b82f615',
-                          justifyContent: 'center',
-                          alignItems: 'center',
-                          borderWidth: 1,
-                          borderColor: '#3b82f630',
-                        }}
-                      >
-                        <Text style={{ color: '#3b82f6', fontWeight: '700', fontSize: 16 }}>
-                          {u.username ? u.username.charAt(0).toUpperCase() : 'U'}
-                        </Text>
-                      </View>
-
-                      <View style={{ flex: 1 }}>
-                        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
-                          <Text style={{ fontSize: 15, fontWeight: '700', color: textColor }}>
-                            {u.username}
-                          </Text>
-                          {/* Active / Inactive Badge */}
-                          <View
-                            style={{
-                              paddingHorizontal: 8,
-                              paddingVertical: 2,
-                              borderRadius: 4,
-                              backgroundColor: u.isActive ? '#10b98115' : '#ef444415',
-                            }}
-                          >
-                            <Text
-                              style={{
-                                fontSize: 10,
-                                fontWeight: '700',
-                                color: u.isActive ? '#10b981' : '#ef4444',
-                              }}
-                            >
-                              {u.isActive ? 'Active' : 'Inactive'}
-                            </Text>
-                          </View>
-                        </View>
-
-                        <View style={{ flexDirection: 'row', alignItems: 'center', marginTop: 4, gap: 4 }}>
-                          <Mail size={13} color={subTextColor} />
-                          <Text style={{ fontSize: 12, color: subTextColor }}>{u.email}</Text>
-                        </View>
-
-                        {u.phone ? (
-                          <View style={{ flexDirection: 'row', alignItems: 'center', marginTop: 3, gap: 4 }}>
-                            <Phone size={13} color={subTextColor} />
-                            <Text style={{ fontSize: 12, color: subTextColor }}>{u.phone}</Text>
-                          </View>
-                        ) : null}
-
-                        <Text style={{ fontSize: 11, color: subTextColor, marginTop: 4 }}>
-                          Joined: {u.createdDate || u.createdDateIso || 'N/A'}
-                        </Text>
-                      </View>
-                    </View>
-
-                    {/* Role Chip */}
-                    <View
-                      style={{
-                        paddingHorizontal: 10,
-                        paddingVertical: 4,
-                        borderRadius: 8,
-                        backgroundColor: roleBadge.bg,
-                        borderWidth: 1,
-                        borderColor: roleBadge.border,
-                        flexDirection: 'row',
-                        alignItems: 'center',
-                        gap: 4,
-                      }}
-                    >
-                      <Text style={{ color: roleBadge.color, fontSize: 11, fontWeight: '700' }}>
-                        {u.role}
-                      </Text>
-                    </View>
+          <View style={{ gap: 10 }}>
+            {users.map((u) => (
+              <View key={u.userId} style={{ backgroundColor: cardBg, borderRadius: 16, borderWidth: 1, borderColor: borderCol, padding: 14 }}>
+                <TouchableOpacity activeOpacity={0.8} onPress={() => openUserDetails(u)} style={{ flexDirection: 'row', gap: 12, alignItems: 'center' }}>
+                  <View style={{ width: 42, height: 42, borderRadius: 21, backgroundColor: adminTheme.inputBg, justifyContent: 'center', alignItems: 'center' }}>
+                    <Text style={{ color: textColor, fontWeight: '800', fontSize: 15 }}>{(displayName(u.fullName, u.username) || 'U').charAt(0).toUpperCase()}</Text>
                   </View>
-
-                  {/* Actions Footer */}
-                  <View
-                    style={{
-                      flexDirection: 'row',
-                      justifyContent: 'space-between',
-                      alignItems: 'center',
-                      marginTop: 14,
-                      paddingTop: 10,
-                      borderTopWidth: 1,
-                      borderTopColor: borderCol,
-                      flexWrap: 'wrap',
-                      gap: 8,
-                    }}
-                  >
-                    {/* Left Actions (Manage Context) */}
-                    <View style={{ flexDirection: 'row', gap: 14, alignItems: 'center' }}>
-                      {/* Edit Button */}
-                      {canEditUser && (
-                        <TouchableOpacity
-                          onPress={() => handleOpenEdit(u)}
-                        >
-                          <Edit2 size={18} color={adminTheme.brand} />
-                        </TouchableOpacity>
-                      )}
-
-                      {canDeleteUser && (
-                        <>
-                          {/* Activate / Retrieve Button (If Inactive) */}
-                          {!u.isActive ? (
-                            <TouchableOpacity
-                              onPress={() => setActivateTargetUser(u)}
-                              style={{
-                                paddingHorizontal: 8,
-                                paddingVertical: 4,
-                                borderRadius: 6,
-                                backgroundColor: '#10b98115',
-                                borderWidth: 1,
-                                borderColor: '#10b98140',
-                                flexDirection: 'row',
-                                alignItems: 'center',
-                                gap: 4,
-                              }}
-                            >
-                              <UserCheck size={14} color="#10b981" />
-                              <Text style={{ color: '#10b981', fontSize: 11, fontWeight: '700' }}>Activate</Text>
-                            </TouchableOpacity>
-                          ) : (
-                            /* Suspend Button (If Active) */
-                            <TouchableOpacity
-                              onPress={() => {
-                                setSuspendReason('');
-                                setSuspendTargetUser(u);
-                              }}
-                              style={{
-                                paddingHorizontal: 8,
-                                paddingVertical: 4,
-                                borderRadius: 6,
-                                backgroundColor: '#f59e0b15',
-                                borderWidth: 1,
-                                borderColor: '#f59e0b40',
-                                flexDirection: 'row',
-                                alignItems: 'center',
-                                gap: 4,
-                              }}
-                            >
-                              <UserX size={14} color="#f59e0b" />
-                              <Text style={{ color: '#f59e0b', fontSize: 11, fontWeight: '700' }}>Suspend</Text>
-                            </TouchableOpacity>
-                          )}
-
-                          {/* Delete (Deactivate) Button */}
-                          <TouchableOpacity
-                            onPress={() => handleDeleteUser(u)}
-                          >
-                            <Trash2 size={18} color="#ef4444" />
-                          </TouchableOpacity>
-                        </>
-                      )}
-                    </View>
-
-                    {/* Right Actions */}
-                    <View style={{ flexDirection: 'row', gap: 6 }}>
-                      {/* Impersonate Button: Only Admin/SuperAdmin, not self, and only if user is active */}
-                      {/* {(isAdmin || isSuperAdmin) && user?.userId !== u.userId && u.isActive && (
-                        <TouchableOpacity
-                          onPress={() => setImpersonateTargetUser(u)}
-                          style={{
-                            paddingHorizontal: 10,
-                            paddingVertical: 6,
-                            borderRadius: 8,
-                            backgroundColor: '#8b5cf610',
-                            borderWidth: 1,
-                            borderColor: '#8b5cf630',
-                            flexDirection: 'row',
-                            alignItems: 'center',
-                            gap: 4,
-                          }}
-                        >
-                          <LogIn size={13} color="#8b5cf6" />
-                          <Text style={{ color: '#8b5cf6', fontSize: 11, fontWeight: '700' }}>
-                            Impersonate
-                          </Text>
-                        </TouchableOpacity>
-                      )} */}
-
-                      {/* Attendance Calendar Button */}
-                      <TouchableOpacity
-                        onPress={() => handleOpenAttendance(u)}
-                        style={{
-                          paddingHorizontal: 10,
-                          paddingVertical: 6,
-                          borderRadius: 8,
-                          backgroundColor: '#3b82f610',
-                          borderWidth: 1,
-                          borderColor: '#3b82f630',
-                          flexDirection: 'row',
-                          alignItems: 'center',
-                          gap: 4,
-                        }}
-                      >
-                        <CalendarIcon size={13} color="#3b82f6" />
-                        <Text style={{ color: '#3b82f6', fontSize: 11, fontWeight: '700' }}>
-                          Attendance
-                        </Text>
-                      </TouchableOpacity>
-                    </View>
+                  <View style={{ flex: 1 }}>
+                    <Text style={{ fontSize: 15, fontWeight: '700', color: textColor }} numberOfLines={1}>{displayName(u.fullName, u.username)}</Text>
+                    <Text style={{ fontSize: 12, color: subTextColor, marginTop: 2 }} numberOfLines={1}>
+                      {hasFullName(u.fullName) ? `${u.username} · ` : ''}{u.role} · Joined {u.createdDate || '—'}
+                    </Text>
                   </View>
+                  <View style={{ flexDirection: 'row', alignItems: 'center', gap: 5, paddingHorizontal: 9, paddingVertical: 4, borderRadius: 10, backgroundColor: adminTheme.inputBg }}>
+                    <View style={{ width: 6, height: 6, borderRadius: 3, backgroundColor: u.isActive ? '#10b981' : adminTheme.textMuted }} />
+                    <Text style={{ fontSize: 11, fontWeight: '700', color: textColor }}>{u.isActive ? 'Active' : 'Inactive'}</Text>
+                  </View>
+                </TouchableOpacity>
+
+                <View style={{ gap: 6, marginTop: 12 }}>
+                  <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+                    <Mail size={13} color={subTextColor} />
+                    <Text style={{ fontSize: 12, color: subTextColor, flex: 1 }} numberOfLines={1}>{u.email}</Text>
+                  </View>
+                  {u.phone ? (
+                    <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+                      <Phone size={13} color={subTextColor} />
+                      <Text style={{ fontSize: 12, color: subTextColor }}>{u.phone}</Text>
+                    </View>
+                  ) : null}
                 </View>
-              );
-            })}
+
+                {/* Actions — neutral; only destructive labels use red */}
+                <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginTop: 12, paddingTop: 12, borderTopWidth: 1, borderTopColor: borderCol }}>
+                  <TouchableOpacity onPress={() => openUserDetails(u)} style={ghostBtn} accessibilityLabel={`View ${u.username}`}>
+                    <Eye size={13} color={textColor} />
+                    <Text style={{ fontSize: 12, fontWeight: '600', color: textColor }}>View</Text>
+                  </TouchableOpacity>
+                  <TouchableOpacity onPress={() => handleOpenAttendance(u)} style={ghostBtn}>
+                    <CalendarIcon size={13} color={textColor} />
+                    <Text style={{ fontSize: 12, fontWeight: '600', color: textColor }}>Attendance</Text>
+                  </TouchableOpacity>
+                  {canEditUser && (
+                    <TouchableOpacity onPress={() => handleOpenEdit(u)} style={ghostBtn}>
+                      <Edit2 size={13} color={textColor} />
+                      <Text style={{ fontSize: 12, fontWeight: '600', color: textColor }}>Edit</Text>
+                    </TouchableOpacity>
+                  )}
+                  {canDeleteUser &&
+                    (!u.isActive ? (
+                      <TouchableOpacity onPress={() => setActivateTargetUser(u)} style={ghostBtn}>
+                        <UserCheck size={13} color={textColor} />
+                        <Text style={{ fontSize: 12, fontWeight: '600', color: textColor }}>Activate</Text>
+                      </TouchableOpacity>
+                    ) : (
+                      <TouchableOpacity onPress={() => { setSuspendReason(''); setSuspendTargetUser(u); }} style={ghostBtn}>
+                        <UserX size={13} color={textColor} />
+                        <Text style={{ fontSize: 12, fontWeight: '600', color: textColor }}>Suspend</Text>
+                      </TouchableOpacity>
+                    ))}
+                  {canDeleteUser && u.isActive && (
+                    <TouchableOpacity onPress={() => handleDeleteUser(u)} style={ghostBtn} accessibilityLabel={`Deactivate ${u.username}`}>
+                      <Trash2 size={13} color="#ef4444" />
+                      <Text style={{ fontSize: 12, fontWeight: '600', color: '#ef4444' }}>Deactivate</Text>
+                    </TouchableOpacity>
+                  )}
+                </View>
+              </View>
+            ))}
           </View>
         )}
 
-        {/* Pagination Controls */}
         {totalPages > 1 && (
-          <View
-            style={{
-              flexDirection: 'row',
-              justifyContent: 'space-between',
-              alignItems: 'center',
-              marginTop: 16,
-              paddingVertical: 12,
-              paddingHorizontal: 16,
-              backgroundColor: cardBg,
-              borderRadius: 14,
-              borderWidth: 1,
-              borderColor: borderCol,
-            }}
-          >
-            <TouchableOpacity
-              onPress={() => setPage(Math.max(1, page - 1))}
-              disabled={page <= 1}
-              style={{
-                paddingHorizontal: 12,
-                paddingVertical: 6,
-                borderRadius: 8,
-                borderWidth: 1,
-                borderColor: borderCol,
-                backgroundColor: page <= 1 ? bgColor : cardBg,
-                opacity: page <= 1 ? 0.4 : 1,
-              }}
-            >
-              <Text style={{ fontSize: 12, fontWeight: '600', color: textColor }}>Previous</Text>
+          <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginTop: 14 }}>
+            <TouchableOpacity onPress={() => setPage(Math.max(1, page - 1))} disabled={page <= 1} style={[ghostBtn, { backgroundColor: cardBg, opacity: page <= 1 ? 0.45 : 1 }]}>
+              <ChevronLeft size={16} color={textColor} />
+              <Text style={{ fontSize: 12, fontWeight: '600', color: textColor }}>Prev</Text>
             </TouchableOpacity>
-
-            <Text style={{ fontSize: 12, fontWeight: '600', color: subTextColor }}>
-              Page <Text style={{ color: textColor, fontWeight: '700' }}>{page}</Text> of{' '}
-              <Text style={{ color: textColor, fontWeight: '700' }}>{totalPages}</Text>
-            </Text>
-
-            <TouchableOpacity
-              onPress={() => setPage(Math.min(totalPages, page + 1))}
-              disabled={page >= totalPages}
-              style={{
-                paddingHorizontal: 12,
-                paddingVertical: 6,
-                borderRadius: 8,
-                borderWidth: 1,
-                borderColor: borderCol,
-                backgroundColor: page >= totalPages ? bgColor : cardBg,
-                opacity: page >= totalPages ? 0.4 : 1,
-              }}
-            >
+            <Text style={{ fontSize: 12, fontWeight: '600', color: subTextColor }}>Page {page} of {totalPages}</Text>
+            <TouchableOpacity onPress={() => setPage(Math.min(totalPages, page + 1))} disabled={page >= totalPages} style={[ghostBtn, { backgroundColor: cardBg, opacity: page >= totalPages ? 0.45 : 1 }]}>
               <Text style={{ fontSize: 12, fontWeight: '600', color: textColor }}>Next</Text>
+              <ChevronRight size={16} color={textColor} />
             </TouchableOpacity>
           </View>
         )}

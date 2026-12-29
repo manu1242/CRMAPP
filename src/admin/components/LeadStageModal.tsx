@@ -17,6 +17,7 @@ import { Layers, X, Plus, Check } from 'lucide-react-native';
 import { useTheme } from '../../contexts/ThemeContext';
 import { getAdminTheme } from '../../theme/adminTheme';
 import { LeadService } from '../services/LeadService';
+import { DEFAULT_LEAD_STAGES, requiresStageReason } from '../../utils/leadStageReason';
 
 interface LeadStageModalProps {
   visible: boolean;
@@ -27,20 +28,7 @@ interface LeadStageModalProps {
   onSuccess?: (newStage: string) => void;
 }
 
-const DEFAULT_STAGES = [
-  'New',
-  'Enquiry',
-  'Contacted',
-  'Site Visit Requested',
-  'Site Visit Done',
-  'Office Meeting',
-  'Quotation',
-  'Quotation Sent',
-  'Negotiation',
-  'Booked',
-  'Converted',
-  'Support',
-];
+const DEFAULT_STAGES = DEFAULT_LEAD_STAGES;
 
 export default function LeadStageModal({
   visible,
@@ -57,6 +45,7 @@ export default function LeadStageModal({
   const [stages, setStages] = useState<string[]>(DEFAULT_STAGES);
   const [selectedStage, setSelectedStage] = useState<string>(currentStage || 'New');
   const [newStageName, setNewStageName] = useState<string>('');
+  const [stageReason, setStageReason] = useState<string>('');
   const [loadingStages, setLoadingStages] = useState<boolean>(false);
   const [creatingStage, setCreatingStage] = useState<boolean>(false);
   const [savingStage, setSavingStage] = useState<boolean>(false);
@@ -72,6 +61,7 @@ export default function LeadStageModal({
     if (visible) {
       setSelectedStage(currentStage || 'New');
       setNewStageName('');
+      setStageReason('');
       loadStages();
     }
   }, [visible, currentStage]);
@@ -165,9 +155,21 @@ export default function LeadStageModal({
       return;
     }
 
+    // Web parity: Junk / Dummy Lead / No Requirement need a reason
+    const stageChanged = (currentStage || '').trim().toLowerCase() !== selectedStage.trim().toLowerCase();
+    const needsReason = stageChanged && requiresStageReason(selectedStage);
+    if (needsReason && !stageReason.trim()) {
+      Toast.show({
+        type: 'error',
+        text1: 'Reason required',
+        text2: `Please enter why this lead is "${selectedStage}".`,
+      });
+      return;
+    }
+
     try {
       setSavingStage(true);
-      const res = await LeadService.updateLeadStage(leadId, selectedStage);
+      const res = await LeadService.updateLeadStage(leadId, selectedStage, needsReason ? stageReason.trim() : undefined);
       if (res && res.success !== false) {
         Toast.show({
           type: 'success',
@@ -284,6 +286,28 @@ export default function LeadStageModal({
                 );
               })}
             </View>
+
+            {/* Reason (web: required for Junk / Dummy Lead / No Requirement) */}
+            {requiresStageReason(selectedStage) &&
+              (currentStage || '').trim().toLowerCase() !== selectedStage.trim().toLowerCase() && (
+                <View style={{ marginBottom: 14 }}>
+                  <Text style={[styles.label, { color: subTextColor, marginBottom: 6 }]}>
+                    {`Reason for “${selectedStage}” *`}
+                  </Text>
+                  <TextInput
+                    value={stageReason}
+                    onChangeText={setStageReason}
+                    placeholder="Enter the reason"
+                    placeholderTextColor={subTextColor}
+                    multiline
+                    maxLength={1000}
+                    style={[
+                      styles.input,
+                      { backgroundColor: inputBg, color: textColor, borderColor: borderCol, height: 90, paddingTop: 8, textAlignVertical: 'top', flex: 0 },
+                    ]}
+                  />
+                </View>
+              )}
 
             {/* Custom Stage Creation Section */}
             <View style={[styles.customStageBox, { backgroundColor: inputBg, borderColor: borderCol }]}>

@@ -14,6 +14,7 @@ import KeyboardSafeArea from '../../components/KeyboardSafeArea';
 import { useTheme } from '../../../contexts/ThemeContext';
 import { getAdminTheme } from '../../../theme/adminTheme';
 import { Ionicons } from '@expo/vector-icons';
+import PasswordInput from '../../components/PasswordInput';
 
 export default function ResetPasswordScreen() {
     const router = useRouter();
@@ -21,7 +22,6 @@ export default function ResetPasswordScreen() {
     const [email, setEmail] = useState(params.email || '');
     const [token, setToken] = useState('');
     const [password, setPassword] = useState('');
-    const [showPassword, setShowPassword] = useState(false);
     const [focusedField, setFocusedField] = useState<'email' | 'token' | 'password' | null>(null);
     const { resetPassword, isLoading, error, isSuccess } = useForgotPassword();
     const [localError, setLocalError] = useState<string | null>(null);
@@ -274,28 +274,19 @@ export default function ResetPasswordScreen() {
                             marginBottom: 8,
                         }}>
                             <Ionicons name="lock-closed-outline" size={18} color={focusedField === 'password' ? brand : subText} />
-                            <TextInput
-                                key={String(showPassword)}
+                            <PasswordInput
                                 style={{ flex: 1, fontSize: 15, color: textColor, height: '100%' }}
                                 value={password}
                                 onChangeText={setPassword}
                                 placeholder="Min. 8 characters"
                                 placeholderTextColor={t.textMuted}
-                                keyboardAppearance={isDark ? 'dark' : 'light'}
-                                secureTextEntry={!showPassword}
-                                autoCapitalize="none"
-                                autoCorrect={false}
                                 returnKeyType="done"
                                 onSubmitEditing={handleReset}
                                 onFocus={() => setFocusedField('password')}
                                 onBlur={() => setFocusedField(null)}
+                                containerStyle={{ flex: 1 }}
+                                subject="new password"
                             />
-                            <TouchableOpacity
-                                onPress={() => setShowPassword(!showPassword)}
-                                hitSlop={{ top: 12, bottom: 12, left: 12, right: 12 }}
-                            >
-                                <Ionicons name={showPassword ? 'eye-off-outline' : 'eye-outline'} size={18} color={subText} />
-                            </TouchableOpacity>
                         </View>
 
                         {/* Password strength bar */}

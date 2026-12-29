@@ -4,6 +4,22 @@ import { Platform } from 'react-native';
 
 const isWeb = Platform.OS === 'web';
 
+/** Saves to the Keychain / Keystore and reads it back: some phones accept a write and then lose it. */
+async function writeSecure(key: string, value: string): Promise<boolean> {
+  try {
+    await SecureStore.setItemAsync(key, value, { keychainAccessible: SecureStore.AFTER_FIRST_UNLOCK });
+    return (await SecureStore.getItemAsync(key)) === value;
+  } catch (err: any) {
+    console.warn(`[SecureStorage] Secure store unavailable for ${key}:`, err?.message);
+    return false;
+  }
+}
+
+/**
+ * Values live in the Keychain / Keystore. AsyncStorage holds a copy only when the secure store fails on this
+ * phone, so a copy found there is always the newest value. (Older app versions wrote both every time; their
+ * copy is moved into the secure store the first time it is read.)
+ */
 export const SecureStorage = {
   setItem: async (key: string, value: string): Promise<void> => {
     try {
@@ -11,67 +27,54 @@ export const SecureStorage = {
         localStorage.setItem(key, value);
         return;
       }
-
-      // Dual-write to SecureStore and AsyncStorage for iOS & Android resilience
-      try {
-        await SecureStore.setItemAsync(key, value, {
-          keychainAccessible: SecureStore.AFTER_FIRST_UNLOCK,
-        });
-      } catch (secErr) {
-        console.warn(`[SecureStorage] SecureStore.setItemAsync failed for ${key}, falling back to AsyncStorage:`, secErr);
+      if (await writeSecure(key, value)) {
+        await AsyncStorage.removeItem(key);
+      } else {
+        await AsyncStorage.setItem(key, value);
       }
-
-      await AsyncStorage.setItem(key, value);
-    } catch (error) {
-      console.error(`[SecureStorage] Error saving ${key}:`, error);
+    } catch (error: any) {
+      console.error(`[SecureStorage] Error saving ${key}:`, error?.message);
     }
   },
 
   getItem: async (key: string): Promise<string | null> => {
-    try {
-      if (isWeb) {
+    if (isWeb) {
+      try {
         return localStorage.getItem(key);
-      }
-
-      // 1. Try SecureStore first
-      try {
-        const value = await SecureStore.getItemAsync(key);
-        if (value !== null && value !== undefined && value !== '') {
-          return value;
-        }
-      } catch (secErr) {
-        console.warn(`[SecureStorage] SecureStore.getItemAsync failed for ${key}, attempting AsyncStorage:`, secErr);
-      }
-
-      // 2. Fallback to AsyncStorage (handles iOS keychain permission / simulator limits)
-      return await AsyncStorage.getItem(key);
-    } catch (error) {
-      console.error(`[SecureStorage] Error reading ${key}:`, error);
-      try {
-        return await AsyncStorage.getItem(key);
       } catch {
         return null;
       }
     }
+
+    try {
+      const copy = await AsyncStorage.getItem(key);
+      if (copy) {
+        if (await writeSecure(key, copy)) await AsyncStorage.removeItem(key);
+        return copy;
+      }
+    } catch (err: any) {
+      console.warn(`[SecureStorage] Could not check the fallback copy of ${key}:`, err?.message);
+    }
+
+    // The Keystore can fail for a moment right after start-up: try twice before reporting "nothing saved"
+    for (let attempt = 0; attempt < 2; attempt++) {
+      try {
+        return (await SecureStore.getItemAsync(key)) || null;
+      } catch (err: any) {
+        console.warn(`[SecureStorage] Could not read ${key}:`, err?.message);
+        await new Promise((resolve) => setTimeout(resolve, 150));
+      }
+    }
+    return null;
   },
 
   removeItem: async (key: string): Promise<void> => {
-    try {
-      if (isWeb) {
+    if (isWeb) {
+      try {
         localStorage.removeItem(key);
-        return;
-      }
-
-      try {
-        await SecureStore.deleteItemAsync(key);
-      } catch {}
-
-      try {
-        await AsyncStorage.removeItem(key);
-      } catch {}
-    } catch (error) {
-      console.error(`[SecureStorage] Error removing ${key}:`, error);
+      } catch { /* storage blocked */ }
+      return;
     }
+    await Promise.allSettled([SecureStore.deleteItemAsync(key), AsyncStorage.removeItem(key)]);
   },
 };
-

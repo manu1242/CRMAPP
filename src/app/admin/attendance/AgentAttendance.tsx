@@ -1,87 +1,112 @@
 import React, { memo, useCallback, useEffect, useMemo, useState } from 'react';
-import {
-  View,
-  Text,
-  FlatList,
-  TouchableOpacity,
-  TextInput,
-  ActivityIndicator,
-  RefreshControl,
-  StyleSheet,
-  Modal,
-  Pressable,
-  ScrollView,
-  Share,
-  Image,
-} from 'react-native';
+import { View, Text, FlatList, TouchableOpacity, ActivityIndicator, RefreshControl, StyleSheet, Image, Animated } from 'react-native';
 import { useRouter } from 'expo-router';
 import Toast from 'react-native-toast-message';
-import { keepPreviousData, useQuery } from '@tanstack/react-query';
-import {
-  ArrowLeft,
-  Search,
-  X,
-  Users,
-  Briefcase,
-  TrendingUp,
-  CalendarDays,
-  ChevronDown,
-  ChevronLeft,
-  ChevronRight,
-  Check,
-  Mail,
-  Download,
-  ShieldAlert,
-} from 'lucide-react-native';
+import { keepPreviousData, useInfiniteQuery } from '@tanstack/react-query';
+import Svg, { Circle } from 'react-native-svg';
+import { Users, ChevronRight, ShieldAlert, SearchX, Filter, FileSpreadsheet, FileText, Phone, CalendarDays, Lock } from 'lucide-react-native';
 import { useTheme } from '../../../contexts/ThemeContext';
 import { getAdminTheme, AdminThemeTokens } from '../../../theme/adminTheme';
 import { useBottomNavSpacing } from '../../../hooks/useBottomNavSpacing';
 import { useAuthStore } from '../../../auth/store/authStore';
 import { attendanceService, AgentOverviewItem } from '../../../Services/attendanceService';
+import { exportToExcel, exportToCSV } from '../../../Services/exportService';
+import ScreenHeader from '../../../admin/components/ScreenHeader';
+import FilterSheet from '../../../admin/components/FilterSheet';
+import { DATE_PRESET_OPTIONS, DatePreset, presetToRange } from '../../../utils/dateRangePresets';
 
 const PAGE_SIZE = 10;
 
-// Web cards show the agent type (Salary / Commission / Hybrid) as the role
+// Cards show the agent type (Salary / Commission / Hybrid) as the role
 const ROLES = [
-  { label: 'All Roles', value: '' },
+  { label: 'All', value: '' },
   { label: 'Salary', value: 'Salary' },
   { label: 'Commission', value: 'Commission' },
   { label: 'Hybrid', value: 'Hybrid' },
 ];
 
+// Web thresholds: Excellent ≥90, Good ≥75, Average ≥60, else Poor
 const PERFORMANCE = [
-  { label: 'All Performance', value: '' },
+  { label: 'All', value: '' },
   { label: 'Excellent (90%+)', value: 'excellent' },
-  { label: 'Good (75-89%)', value: 'good' },
-  { label: 'Average (60-74%)', value: 'average' },
+  { label: 'Good (75–89%)', value: 'good' },
+  { label: 'Average (60–74%)', value: 'average' },
   { label: 'Poor (<60%)', value: 'poor' },
 ];
+// Small status dot only (the card itself stays neutral)
+const PERF_DOT: Record<string, string> = { excellent: '#10b981', good: '#3b82f6', average: '#f59e0b', poor: '#ef4444' };
 
-// Web From/To filter = agent join date range
-type JoinRange = '' | 'month' | '3m' | 'year';
-const JOIN_RANGES: { label: string; value: JoinRange }[] = [
-  { label: 'Any join date', value: '' },
-  { label: 'Joined this month', value: 'month' },
-  { label: 'Joined last 3 months', value: '3m' },
-  { label: 'Joined this year', value: 'year' },
-];
+const initialsOf = (name?: string) =>
+  (name || 'AG')
+    .trim()
+    .split(/\s+/)
+    .slice(0, 2)
+    .map((p) => p.charAt(0).toUpperCase())
+    .join('');
 
-const ymd = (d: Date) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
-const joinRangeDates = (r: JoinRange): { fromDate?: string; toDate?: string } => {
-  const now = new Date();
-  if (r === 'month') return { fromDate: ymd(new Date(now.getFullYear(), now.getMonth(), 1)), toDate: ymd(now) };
-  if (r === '3m') return { fromDate: ymd(new Date(now.getFullYear(), now.getMonth() - 2, 1)), toDate: ymd(now) };
-  if (r === 'year') return { fromDate: ymd(new Date(now.getFullYear(), 0, 1)), toDate: ymd(now) };
-  return {};
+const clampPct = (n?: number) => Math.min(100, Math.max(0, n || 0));
+const fmtDate = (v?: string) => {
+  if (!v) return '-';
+  const d = new Date(v);
+  return isNaN(d.getTime()) ? '-' : d.toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' });
 };
 
-// Web thresholds: Excellent ≥90, Good ≥75, Average ≥60, else Poor
-const perfTone = (key: string, t: AdminThemeTokens) =>
-  key === 'excellent' || key === 'good' ? t.brand : key === 'average' ? '#f59e0b' : '#ef4444';
+/* ── Progress ring ───────────────────────────────────────────────────── */
 
-type Sheet = 'month' | 'role' | 'perf' | 'join' | null;
+function Ring({ size, stroke, pct, color, track }: { size: number; stroke: number; pct: number; color: string; track: string }) {
+  const r = (size - stroke) / 2;
+  const c = 2 * Math.PI * r;
+  return (
+    <Svg width={size} height={size}>
+      <Circle cx={size / 2} cy={size / 2} r={r} stroke={track} strokeWidth={stroke} fill="none" />
+      <Circle
+        cx={size / 2}
+        cy={size / 2}
+        r={r}
+        stroke={color}
+        strokeWidth={stroke}
+        fill="none"
+        strokeLinecap="round"
+        strokeDasharray={`${c} ${c}`}
+        strokeDashoffset={c * (1 - pct / 100)}
+        transform={`rotate(-90 ${size / 2} ${size / 2})`}
+      />
+    </Svg>
+  );
+}
 
-/* ── Agent card ───────────────────────────────────────────────────── */
+/* ── Skeleton ────────────────────────────────────────────────────────── */
+
+function SkeletonCard({ t }: { t: AdminThemeTokens }) {
+  const [opacity] = useState(() => new Animated.Value(0.5));
+  useEffect(() => {
+    const loop = Animated.loop(
+      Animated.sequence([
+        Animated.timing(opacity, { toValue: 1, duration: 700, useNativeDriver: true }),
+        Animated.timing(opacity, { toValue: 0.5, duration: 700, useNativeDriver: true }),
+      ])
+    );
+    loop.start();
+    return () => loop.stop();
+  }, [opacity]);
+  const block = (style: object) => <Animated.View style={[{ backgroundColor: t.inputBg, borderRadius: 8, opacity }, style]} />;
+  return (
+    <View style={[styles.card, { backgroundColor: t.cardBg, borderColor: t.border }]}>
+      <View style={styles.rowCenter}>
+        {block({ width: 44, height: 44, borderRadius: 22 })}
+        <View style={{ flex: 1, gap: 8, marginLeft: 12 }}>
+          {block({ width: '55%', height: 13 })}
+          {block({ width: '35%', height: 10 })}
+        </View>
+        {block({ width: 52, height: 52, borderRadius: 26 })}
+      </View>
+      {block({ width: '100%', height: 6, marginTop: 16 })}
+    </View>
+  );
+}
+
+/* ── Agent card (web: photo, name, role, email, phone, joined, attendance rate, present / absent / total, badge) ── */
+
 const AgentCard = memo(function AgentCard({
   a,
   t,
@@ -91,82 +116,80 @@ const AgentCard = memo(function AgentCard({
   t: AdminThemeTokens;
   onOpen: (a: AgentOverviewItem) => void;
 }) {
-  const rate = Math.min(100, Math.max(0, a.attendancePercentage || 0));
-  const tone = perfTone(a.performanceKey, t);
-  const initials = (a.username || 'AG')
-    .trim()
-    .split(/\s+/)
-    .slice(0, 2)
-    .map((p) => p.charAt(0).toUpperCase())
-    .join('');
+  const rate = clampPct(a.attendancePercentage);
+  const canOpen = a.canViewCalendar !== false;
+  const presentShare = a.workingDays ? (a.presentDays / a.workingDays) * 100 : 0;
 
   return (
     <TouchableOpacity
-      activeOpacity={0.85}
+      activeOpacity={canOpen ? 0.8 : 1}
+      disabled={!canOpen}
       onPress={() => onOpen(a)}
       style={[styles.card, { backgroundColor: t.cardBg, borderColor: t.border }]}
+      accessibilityRole={canOpen ? 'button' : undefined}
+      accessibilityLabel={`${a.username}, ${rate.toFixed(1)}% attendance, ${a.performance}${canOpen ? '. Open calendar' : ''}`}
     >
       <View style={styles.rowCenter}>
-        <View style={[styles.avatar, { backgroundColor: t.badgeBg }]}>
+        <View style={[styles.avatar, { backgroundColor: t.inputBg }]}>
           {a.profileImage ? (
             <Image source={{ uri: a.profileImage }} style={styles.avatarImg} />
           ) : (
-            <Text style={{ color: t.badgeText, fontSize: 14, fontWeight: '800' }}>{initials}</Text>
+            <Text style={{ color: t.textPrimary, fontSize: 15, fontWeight: '800' }}>{initialsOf(a.username)}</Text>
           )}
         </View>
-        <View style={{ flex: 1 }}>
+
+        <View style={{ flex: 1, marginLeft: 12 }}>
           <Text style={[styles.name, { color: t.textPrimary }]} numberOfLines={1}>
             {a.username}
           </Text>
-          <View style={[styles.rowCenter, { gap: 6, marginTop: 3 }]}>
-            <View style={[styles.rolePill, { backgroundColor: t.inputBg }]}>
-              <Text style={{ fontSize: 10, fontWeight: '700', color: t.textSecondary }}>{a.role || 'Agent'}</Text>
+          <Text style={{ fontSize: 12, color: t.textSecondary, marginTop: 2 }} numberOfLines={1}>
+            {[a.role || 'Agent', a.email].filter(Boolean).join(' · ')}
+          </Text>
+          <View style={[styles.pill, { backgroundColor: t.inputBg }]}>
+            <View style={[styles.dot, { backgroundColor: PERF_DOT[(a.performanceKey || '').toLowerCase()] ?? PERF_DOT.poor }]} />
+            <Text style={{ fontSize: 11, fontWeight: '700', color: t.textPrimary }}>{a.performance}</Text>
+          </View>
+        </View>
+
+        <View style={styles.ringWrap}>
+          <Ring size={56} stroke={5} pct={rate} color={t.textPrimary} track={t.inputBg} />
+          <View style={StyleSheet.absoluteFill}>
+            <View style={styles.ringCenter}>
+              <Text style={{ fontSize: 13, fontWeight: '800', color: t.textPrimary }}>{Math.round(rate)}%</Text>
             </View>
-            {!!a.email && (
-              <View style={[styles.rowCenter, { gap: 4, flex: 1 }]}>
-                <Mail size={11} color={t.textMuted} />
-                <Text style={{ fontSize: 11, color: t.textMuted, flex: 1 }} numberOfLines={1}>
-                  {a.email}
-                </Text>
-              </View>
-            )}
           </View>
-        </View>
-        <View style={[styles.perfPill, { backgroundColor: `${tone}1A` }]}>
-          <Text style={{ fontSize: 10, fontWeight: '800', color: tone }}>{a.performance}</Text>
         </View>
       </View>
 
-      {/* Attendance rate */}
-      <View style={[styles.rowBetween, { marginTop: 14 }]}>
-        <Text style={[styles.smallLabel, { color: t.textMuted }]}>ATTENDANCE RATE</Text>
-        <Text style={{ fontSize: 14, fontWeight: '800', color: t.textPrimary }}>{rate.toFixed(1)}%</Text>
+      <View style={[styles.metaRow, { borderTopColor: t.border }]}>
+        <View style={[styles.rowCenter, { gap: 6, flex: 1 }]}>
+          <Phone size={12} color={t.textMuted} />
+          <Text style={{ fontSize: 12, color: t.textSecondary }} numberOfLines={1}>{a.phone || '-'}</Text>
+        </View>
+        <View style={[styles.rowCenter, { gap: 6, flex: 1 }]}>
+          <CalendarDays size={12} color={t.textMuted} />
+          <Text style={{ fontSize: 12, color: t.textSecondary }} numberOfLines={1}>Joined {fmtDate(a.joinDate)}</Text>
+        </View>
       </View>
+
+      {/* Present share of working days */}
       <View style={[styles.track, { backgroundColor: t.inputBg }]}>
-        <View style={[styles.fill, { width: `${rate}%`, backgroundColor: tone }]} />
+        <View style={{ width: `${presentShare}%`, backgroundColor: t.textPrimary, borderRadius: 3 }} />
       </View>
-
-      {/* Present / Absent / Total */}
-      <View style={[styles.countsRow, { borderTopColor: t.border }]}>
-        {[
-          { label: 'Present', value: a.presentDays },
-          { label: 'Absent', value: a.absentDays },
-          { label: 'Total', value: a.workingDays },
-        ].map((c, i) => (
-          <View key={c.label} style={[styles.countCell, i > 0 && { borderLeftWidth: 1, borderLeftColor: t.border }]}>
-            <Text style={{ fontSize: 16, fontWeight: '800', color: t.textPrimary }}>{c.value}</Text>
-            <Text style={{ fontSize: 11, color: t.textMuted, marginTop: 1 }}>{c.label}</Text>
-          </View>
-        ))}
-        <View style={[styles.calBtn, { backgroundColor: t.badgeBg }]}>
-          <CalendarDays size={15} color={t.brand} />
-        </View>
+      <View style={[styles.rowBetween, { marginTop: 8 }]}>
+        <Text style={{ fontSize: 12, color: t.textSecondary }}>
+          <Text style={{ fontWeight: '700', color: t.textPrimary }}>{a.presentDays}</Text> present ·{' '}
+          <Text style={{ fontWeight: '700', color: t.textPrimary }}>{a.absentDays}</Text> absent ·{' '}
+          <Text style={{ fontWeight: '700', color: t.textPrimary }}>{a.workingDays}</Text> days
+        </Text>
+        {canOpen ? <ChevronRight size={16} color={t.textMuted} /> : <Lock size={14} color={t.textMuted} />}
       </View>
     </TouchableOpacity>
   );
 });
 
-/* ── Screen ───────────────────────────────────────────────────────── */
+/* ── Screen ─────────────────────────────────────────────────────────── */
+
 export default function AgentAttendance() {
   const router = useRouter();
   const { isDark } = useTheme();
@@ -174,314 +197,243 @@ export default function AgentAttendance() {
   const { bottomSpacing } = useBottomNavSpacing();
   const user = useAuthStore((s) => s.user);
 
-  const now = new Date();
-  const [year, setYear] = useState(now.getFullYear());
-  const [month, setMonth] = useState(now.getMonth() + 1);
+  const today = new Date();
+  const currentYm = `${today.getFullYear()}-${today.getMonth() + 1}`;
+  const [ym, setYm] = useState(currentYm);
+  const [year, month] = ym.split('-').map(Number);
   const [searchInput, setSearchInput] = useState('');
   const [search, setSearch] = useState('');
   const [role, setRole] = useState('');
   const [perf, setPerf] = useState('');
-  const [join, setJoin] = useState<JoinRange>('');
-  const [page, setPage] = useState(1);
-  const [sheet, setSheet] = useState<Sheet>(null);
+  const [join, setJoin] = useState<DatePreset>('all');
+  const [filterOpen, setFilterOpen] = useState(false);
+  const [exporting, setExporting] = useState(false);
 
   useEffect(() => {
-    const id = setTimeout(() => {
-      setSearch(searchInput.trim());
-      setPage(1);
-    }, 400);
+    const id = setTimeout(() => setSearch(searchInput.trim()), 400);
     return () => clearTimeout(id);
   }, [searchInput]);
 
-  const params = useMemo(
-    () => ({
+  const params = useMemo(() => {
+    const r = presetToRange(join);
+    return {
       search: search || undefined,
       role: role || undefined,
       performance: perf || undefined,
       year,
       month,
-      ...joinRangeDates(join),
-      page,
+      // Web From / To = agent join date
+      fromDate: r.from,
+      toDate: r.to,
       pageSize: PAGE_SIZE,
-    }),
-    [search, role, perf, year, month, join, page]
-  );
+    };
+  }, [search, role, perf, year, month, join]);
 
-  const { data, isLoading, isError, error, refetch, isRefetching, isFetching } = useQuery({
+  const query = useInfiniteQuery({
     queryKey: ['agentAttendanceOverview', user?.userId, user?.tenantId, params],
-    queryFn: () => attendanceService.getAgentOverview(params).then((r) => r.data),
+    queryFn: ({ pageParam }) => attendanceService.getAgentOverview({ ...params, page: pageParam }).then((r) => r.data),
+    initialPageParam: 1,
+    getNextPageParam: (last) => (last.pageNumber < last.totalPages ? last.pageNumber + 1 : undefined),
     enabled: !!user,
     placeholderData: keepPreviousData,
     staleTime: 60 * 1000,
   });
 
-  const stats = data?.headerStats;
-  const agents = data?.agents ?? [];
-  const totalCount = data?.totalCount ?? 0;
-  const totalPages = data?.totalPages ?? 1;
-  const hasFilters = !!(search || role || perf || join);
+  const first = query.data?.pages[0];
+  const stats = first?.headerStats;
+  const agents = useMemo(() => query.data?.pages.flatMap((p) => p.agents) ?? [], [query.data]);
+  const totalCount = first?.totalCount ?? 0;
+  const canExport = first?.canExport ?? false;
 
+  const activeFilterCount = (ym !== currentYm ? 1 : 0) + (perf ? 1 : 0) + (role ? 1 : 0) + (join !== 'all' ? 1 : 0);
+  const hasFilters = !!search || activeFilterCount > 0;
+
+  // Web month picker: the last 12 months
   const monthOptions = useMemo(() => {
-    const list: { label: string; year: number; month: number }[] = [];
     const base = new Date();
-    for (let i = 0; i < 18; i++) {
+    return Array.from({ length: 12 }, (_, i) => {
       const d = new Date(base.getFullYear(), base.getMonth() - i, 1);
-      list.push({ label: d.toLocaleString('en-US', { month: 'long', year: 'numeric' }), year: d.getFullYear(), month: d.getMonth() + 1 });
-    }
-    return list;
+      return { value: `${d.getFullYear()}-${d.getMonth() + 1}`, label: d.toLocaleString('en-US', { month: 'short', year: 'numeric' }) };
+    });
   }, []);
+  const monthLabel = new Date(year, month - 1, 1).toLocaleString('en-US', { month: 'long', year: 'numeric' });
 
-  const monthLabel = new Date(year, month - 1, 1).toLocaleString('en-US', { month: 'short', year: 'numeric' });
-
-  const clearFilters = () => {
-    setSearchInput('');
-    setSearch('');
+  const resetFilters = () => {
+    setYm(currentYm);
     setRole('');
     setPerf('');
-    setJoin('');
-    setPage(1);
+    setJoin('all');
   };
 
   const openCalendar = useCallback(
-    (a: AgentOverviewItem) =>
+    (a: AgentOverviewItem) => {
+      if (a.canViewCalendar === false) return;
       router.push({
         pathname: '/admin/attendance/AgentCalender',
         params: { agentId: a.encodedAgentId || String(a.userId ?? a.agentId), month: String(month), year: String(year) },
-      } as any),
+      } as any);
+    },
     [router, month, year]
   );
 
-  const handleExport = async () => {
-    if (!agents.length) {
-      Toast.show({ type: 'info', text1: 'No Records', text2: 'No agent attendance records to export.' });
-      return;
-    }
-    const header = 'Agent Name,Email,Role,Present Days,Absent Days,Working Days,Attendance %,Performance\n';
-    const rows = agents
-      .map((a) => `"${a.username}","${a.email}","${a.role}",${a.presentDays},${a.absentDays},${a.workingDays},"${a.attendancePercentage.toFixed(1)}%","${a.performance}"`)
-      .join('\n');
+  // Web export: every agent matching the filters (not only the loaded pages), Excel or CSV
+  const handleExport = async (kind: 'excel' | 'csv') => {
+    if (exporting) return;
+    setExporting(true);
     try {
-      await Share.share({ title: `Agent_Attendance_${year}_${month}.csv`, message: header + rows });
+      const res = await attendanceService.getAgentOverview({ ...params, page: 1, pageSize: 1000 });
+      const rows = res.data?.agents ?? [];
+      if (!rows.length) {
+        Toast.show({ type: 'info', text1: 'No records', text2: 'No agent attendance to export.' });
+        return;
+      }
+      const columns = [
+        { header: 'Agent Name', key: 'username' },
+        { header: 'Email', key: 'email' },
+        { header: 'Phone', key: 'phone' },
+        { header: 'Role', key: 'role' },
+        { header: 'Join Date', key: 'joinDate', formatter: (v: any) => (v ? String(v).split('T')[0] : '') },
+        { header: 'Present Days', key: 'presentDays' },
+        { header: 'Absent Days', key: 'absentDays' },
+        { header: 'Working Days', key: 'workingDays' },
+        { header: 'Attendance %', key: 'attendancePercentage', formatter: (v: any) => `${Number(v || 0).toFixed(1)}%` },
+        { header: 'Performance', key: 'performance' },
+      ];
+      const fileName = `Agent_Attendance_${year}_${String(month).padStart(2, '0')}`;
+      if (kind === 'excel') await exportToExcel({ data: rows, fileName, sheetName: 'Agent Attendance', columns });
+      else await exportToCSV({ data: rows, fileName, columns });
     } catch (e: any) {
-      Toast.show({ type: 'error', text1: 'Export Error', text2: e?.message || 'Failed to export.' });
+      Toast.show({ type: 'error', text1: 'Export failed', text2: e?.response?.data?.message || e?.message || 'Please try again.' });
+    } finally {
+      setExporting(false);
     }
   };
 
-  const sheetOptions: { label: string; selected: boolean; onPick: () => void }[] =
-    sheet === 'month'
-      ? monthOptions.map((m) => ({
-          label: m.label,
-          selected: m.year === year && m.month === month,
-          onPick: () => { setYear(m.year); setMonth(m.month); setPage(1); },
-        }))
-      : sheet === 'role'
-      ? ROLES.map((r) => ({ label: r.label, selected: role === r.value, onPick: () => { setRole(r.value); setPage(1); } }))
-      : sheet === 'perf'
-      ? PERFORMANCE.map((p) => ({ label: p.label, selected: perf === p.value, onPick: () => { setPerf(p.value); setPage(1); } }))
-      : sheet === 'join'
-      ? JOIN_RANGES.map((j) => ({ label: j.label, selected: join === j.value, onPick: () => { setJoin(j.value); setPage(1); } }))
-      : [];
-
-  const statCards = [
-    { label: 'Total Agents', value: String(stats?.totalAgents ?? 0), icon: Users },
-    { label: 'Working Days', value: String(stats?.workingDays ?? 0), icon: Briefcase },
-    { label: 'Avg Attendance', value: `${(stats?.avgAttendancePercentage ?? 0).toFixed(1)}%`, icon: TrendingUp },
-    { label: 'Current Month', value: stats?.currentMonthShort ? `${stats.currentMonthShort} ${stats.year}` : monthLabel, icon: CalendarDays },
-  ];
-
-  const Chip = ({ label, active, onPress }: { label: string; active: boolean; onPress: () => void }) => (
-    <TouchableOpacity
-      onPress={onPress}
-      style={[styles.chip, { backgroundColor: active ? t.badgeBg : t.cardBg, borderColor: active ? t.brand : t.border }]}
-    >
-      <Text style={{ fontSize: 12, fontWeight: '600', color: active ? t.badgeText : t.textPrimary }} numberOfLines={1}>
-        {label}
-      </Text>
-      <ChevronDown size={13} color={active ? t.brand : t.textSecondary} />
-    </TouchableOpacity>
-  );
-
+  // Web metric cards: Total Agents · Working Days · Avg Attendance · Month
   const Header = (
-    <View style={{ gap: 14, marginBottom: 12 }}>
-      {/* Stats — one horizontal row */}
+    <View style={{ gap: 12, marginBottom: 12 }}>
       <View style={styles.statsRow}>
-        {statCards.map((s) => {
-          const Icon = s.icon;
-          return (
-            <View key={s.label} style={[styles.stat, { backgroundColor: t.cardBg, borderColor: t.border }]}>
-              <View style={[styles.statIcon, { backgroundColor: t.badgeBg }]}>
-                <Icon size={15} color={t.brand} />
-              </View>
-              <Text style={[styles.statValue, { color: t.textPrimary }]} numberOfLines={1} adjustsFontSizeToFit>
-                {s.value}
-              </Text>
-              <Text style={[styles.statLabel, { color: t.textSecondary }]} numberOfLines={1}>
-                {s.label}
-              </Text>
-            </View>
-          );
-        })}
+        {[
+          { label: 'AGENTS', value: String(stats?.totalAgents ?? 0) },
+          { label: 'WORKING DAYS', value: String(stats?.workingDays ?? 0) },
+          { label: 'AVG ATTEND.', value: `${clampPct(stats?.avgAttendancePercentage).toFixed(1)}%` },
+          { label: 'MONTH', value: stats?.currentMonthShort || new Date(year, month - 1, 1).toLocaleString('en-US', { month: 'short' }) },
+        ].map((s) => (
+          <View key={s.label} style={[styles.stat, { backgroundColor: t.cardBg, borderColor: t.border }]}>
+            <Text style={[styles.statValue, { color: t.textPrimary }]} numberOfLines={1}>{s.value}</Text>
+            <Text style={[styles.statLabel, { color: t.textSecondary }]} numberOfLines={1}>{s.label}</Text>
+          </View>
+        ))}
       </View>
-
-      {/* Filters */}
-      <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 8, paddingRight: 16 }} style={{ marginHorizontal: -16, paddingLeft: 16 }}>
-        <Chip label={monthLabel} active onPress={() => setSheet('month')} />
-        <Chip label={ROLES.find((r) => r.value === role)?.label || 'All Roles'} active={!!role} onPress={() => setSheet('role')} />
-        <Chip
-          label={perf ? PERFORMANCE.find((p) => p.value === perf)!.label.split(' (')[0] : 'All Performance'}
-          active={!!perf}
-          onPress={() => setSheet('perf')}
-        />
-        <Chip label={JOIN_RANGES.find((j) => j.value === join)!.label} active={!!join} onPress={() => setSheet('join')} />
-      </ScrollView>
 
       <View style={styles.rowBetween}>
         <View style={[styles.rowCenter, { gap: 8 }]}>
-          <Text style={{ fontSize: 14, fontWeight: '700', color: t.textPrimary }}>Agents</Text>
-          <View style={[styles.countChip, { backgroundColor: t.badgeBg }]}>
-            <Text style={{ fontSize: 11, fontWeight: '800', color: t.badgeText }}>{totalCount}</Text>
-          </View>
-          {isFetching && !isRefetching && <ActivityIndicator size="small" color={t.brand} />}
+          <Text style={{ fontSize: 15, fontWeight: '700', color: t.textPrimary }}>
+            {totalCount} {totalCount === 1 ? 'agent' : 'agents'}
+          </Text>
+          {(query.isFetching && !query.isRefetching && !query.isFetchingNextPage) || exporting ? (
+            <ActivityIndicator size="small" color={t.textMuted} />
+          ) : null}
         </View>
-        {hasFilters && (
-          <TouchableOpacity onPress={clearFilters} hitSlop={8}>
-            <Text style={{ fontSize: 12, fontWeight: '700', color: t.brand }}>Clear filters</Text>
+        {activeFilterCount > 0 ? (
+          <TouchableOpacity onPress={resetFilters} hitSlop={8}>
+            <Text style={{ fontSize: 12, fontWeight: '700', color: t.textSecondary }}>Clear filters</Text>
           </TouchableOpacity>
-        )}
+        ) : null}
       </View>
     </View>
   );
 
-  const Empty = isLoading ? (
-    <View style={{ paddingVertical: 48, alignItems: 'center' }}>
-      <ActivityIndicator size="large" color={t.brand} />
-      <Text style={{ marginTop: 10, color: t.textSecondary, fontSize: 13 }}>Loading attendance records...</Text>
+  const Empty = query.isLoading ? (
+    <View style={{ gap: 10 }}>
+      {[0, 1, 2, 3].map((i) => (
+        <SkeletonCard key={i} t={t} />
+      ))}
     </View>
-  ) : isError ? (
+  ) : query.isError ? (
     <View style={[styles.empty, { backgroundColor: t.cardBg, borderColor: t.border }]}>
-      <ShieldAlert size={32} color="#ef4444" />
-      <Text style={[styles.emptyTitle, { color: t.textPrimary }]}>Couldn't load attendance</Text>
-      <Text style={{ fontSize: 12, color: t.textSecondary, textAlign: 'center' }}>
-        {(error as any)?.response?.data?.message || (error as any)?.message || 'Something went wrong.'}
+      <View style={[styles.emptyIcon, { backgroundColor: t.inputBg }]}>
+        <ShieldAlert size={26} color={t.textMuted} />
+      </View>
+      <Text style={[styles.emptyTitle, { color: t.textPrimary }]}>Couldn’t load attendance</Text>
+      <Text style={[styles.emptyBody, { color: t.textSecondary }]}>
+        {(query.error as any)?.response?.data?.message || (query.error as any)?.message || 'Something went wrong.'}
       </Text>
-      <TouchableOpacity onPress={() => refetch()} style={[styles.primaryBtn, { backgroundColor: t.brand }]}>
-        <Text style={{ color: '#fff', fontWeight: '700' }}>Retry</Text>
+      <TouchableOpacity onPress={() => query.refetch()} style={[styles.primaryBtn, { backgroundColor: t.brand }]}>
+        <Text style={{ color: '#fff', fontWeight: '700' }}>Try again</Text>
       </TouchableOpacity>
     </View>
   ) : (
     <View style={[styles.empty, { backgroundColor: t.cardBg, borderColor: t.border }]}>
-      <Users size={32} color={t.textMuted} />
-      <Text style={[styles.emptyTitle, { color: t.textPrimary }]}>No Agents Found</Text>
-      <Text style={{ fontSize: 12, color: t.textSecondary, textAlign: 'center' }}>
-        No approved agents matched your search and filter criteria.
+      <View style={[styles.emptyIcon, { backgroundColor: t.inputBg }]}>
+        {hasFilters ? <SearchX size={26} color={t.textMuted} /> : <Users size={26} color={t.textMuted} />}
+      </View>
+      <Text style={[styles.emptyTitle, { color: t.textPrimary }]}>{hasFilters ? 'No matching agents' : 'No approved agents'}</Text>
+      <Text style={[styles.emptyBody, { color: t.textSecondary }]}>
+        {hasFilters ? 'Try a different search or filter.' : 'Approved agents will appear here with their monthly attendance.'}
       </Text>
     </View>
   );
 
-  const Footer =
-    totalPages > 1 ? (
-      <View style={[styles.rowBetween, { marginTop: 14 }]}>
-        <TouchableOpacity
-          disabled={page <= 1 || isFetching}
-          onPress={() => setPage((p) => Math.max(1, p - 1))}
-          style={[styles.pageBtn, { borderColor: t.border, backgroundColor: t.cardBg, opacity: page <= 1 ? 0.45 : 1 }]}
-        >
-          <ChevronLeft size={16} color={t.textPrimary} />
-        </TouchableOpacity>
-        <Text style={{ fontSize: 12, fontWeight: '600', color: t.textSecondary }}>
-          Page {page} of {totalPages}
-        </Text>
-        <TouchableOpacity
-          disabled={page >= totalPages || isFetching}
-          onPress={() => setPage((p) => Math.min(totalPages, p + 1))}
-          style={[styles.pageBtn, { borderColor: t.border, backgroundColor: t.cardBg, opacity: page >= totalPages ? 0.45 : 1 }]}
-        >
-          <ChevronRight size={16} color={t.textPrimary} />
-        </TouchableOpacity>
-      </View>
-    ) : null;
-
   return (
     <View style={{ flex: 1, backgroundColor: t.primaryBg }}>
-      {/* Top bar */}
-      <View style={[styles.topBar, { backgroundColor: t.cardBg, borderBottomColor: t.border }]}>
-        <View style={[styles.rowCenter, { gap: 12 }]}>
-          <TouchableOpacity onPress={() => router.back()} style={[styles.iconBtn, { backgroundColor: t.inputBg }]} hitSlop={6}>
-            <ArrowLeft size={18} color={t.textPrimary} />
-          </TouchableOpacity>
-          <View style={{ flex: 1 }}>
-            <Text style={{ fontSize: 17, fontWeight: '800', color: t.textPrimary }}>Agent Attendance</Text>
-            <Text style={{ fontSize: 12, color: t.textSecondary }} numberOfLines={1}>
-              Monitor approved agent attendance, working days and performance metrics
-            </Text>
-          </View>
-          <TouchableOpacity onPress={handleExport} style={[styles.iconBtn, { backgroundColor: t.inputBg }]} hitSlop={6}>
-            <Download size={17} color={t.textPrimary} />
-          </TouchableOpacity>
-        </View>
-        <View style={[styles.search, { backgroundColor: t.inputBg, borderColor: t.border }]}>
-          <Search size={16} color={t.textSecondary} />
-          <TextInput
-            value={searchInput}
-            onChangeText={setSearchInput}
-            placeholder="Search by name, email, phone..."
-            placeholderTextColor={t.textMuted}
-            style={{ flex: 1, color: t.textPrimary, fontSize: 14, paddingVertical: 0 }}
-          />
-          {searchInput !== '' && (
-            <TouchableOpacity onPress={() => setSearchInput('')} hitSlop={8}>
-              <X size={16} color={t.textSecondary} />
-            </TouchableOpacity>
-          )}
-        </View>
-      </View>
+      {/* Shared list header: back · title · filter · search · ⋮ export */}
+      <ScreenHeader
+        title="Agent Attendance"
+        subtitle={monthLabel}
+        actions={[
+          { key: 'filter', icon: Filter, label: 'Filters', onPress: () => setFilterOpen(true), active: activeFilterCount > 0, badge: activeFilterCount || undefined },
+        ]}
+        search={{ value: searchInput, onChangeText: setSearchInput, placeholder: 'Search name, email, phone...' }}
+        menu={
+          canExport
+            ? [
+                { key: 'excel', label: 'Export Excel (.xlsx)', icon: FileSpreadsheet, onPress: () => handleExport('excel') },
+                { key: 'csv', label: 'Export CSV (.csv)', icon: FileText, onPress: () => handleExport('csv') },
+              ]
+            : []
+        }
+      />
+
+      <FilterSheet
+        visible={filterOpen}
+        onClose={() => setFilterOpen(false)}
+        canReset={activeFilterCount > 0}
+        onReset={() => { resetFilters(); setFilterOpen(false); }}
+        sections={[
+          { key: 'month', title: 'Month', options: monthOptions, selected: ym, onSelect: setYm },
+          { key: 'perf', title: 'Performance', options: PERFORMANCE, selected: perf, onSelect: setPerf },
+          { key: 'role', title: 'Agent type', options: ROLES, selected: role, onSelect: setRole },
+          { key: 'join', title: 'Joined', options: DATE_PRESET_OPTIONS, selected: join, onSelect: (v) => setJoin(v as DatePreset) },
+        ]}
+      />
 
       <FlatList
-        data={isLoading || isError ? [] : agents}
+        data={query.isLoading || query.isError ? [] : agents}
         keyExtractor={(a) => String(a.agentId)}
         renderItem={({ item }) => <AgentCard a={item} t={t} onOpen={openCalendar} />}
-        ListHeaderComponent={Header}
+        ListHeaderComponent={query.isError ? null : Header}
         ListEmptyComponent={Empty}
-        ListFooterComponent={Footer}
+        ListFooterComponent={
+          query.isFetchingNextPage ? (
+            <View style={{ paddingVertical: 18 }}>
+              <ActivityIndicator color={t.textMuted} />
+            </View>
+          ) : null
+        }
         ItemSeparatorComponent={() => <View style={{ height: 10 }} />}
-        contentContainerStyle={{ padding: 16, paddingBottom: bottomSpacing + 20, flexGrow: 1 }}
-        refreshControl={<RefreshControl refreshing={isRefetching} onRefresh={refetch} colors={[t.brand]} tintColor={t.brand} />}
+        contentContainerStyle={{ paddingHorizontal: 16, paddingTop: 4, paddingBottom: bottomSpacing + 20, flexGrow: 1 }}
+        onEndReached={() => {
+          if (query.hasNextPage && !query.isFetchingNextPage) query.fetchNextPage();
+        }}
+        onEndReachedThreshold={0.4}
+        refreshControl={
+          <RefreshControl refreshing={query.isRefetching && !query.isFetchingNextPage} onRefresh={() => query.refetch()} colors={[t.brand]} tintColor={t.brand} />
+        }
         keyboardShouldPersistTaps="handled"
         initialNumToRender={6}
         windowSize={7}
       />
-
-      {/* Filter sheet */}
-      <Modal visible={sheet !== null} transparent animationType="slide" onRequestClose={() => setSheet(null)}>
-        <View style={styles.overlay}>
-          <Pressable style={{ flex: 1 }} onPress={() => setSheet(null)} />
-          <View style={[styles.sheet, { backgroundColor: t.cardBg }]}>
-            <View style={[styles.handle, { backgroundColor: t.border }]} />
-            <View style={[styles.rowBetween, { marginBottom: 8 }]}>
-              <Text style={{ fontSize: 16, fontWeight: '700', color: t.textPrimary }}>
-                {sheet === 'month' ? 'Select Month' : sheet === 'role' ? 'Role' : sheet === 'perf' ? 'Performance' : 'Join Date'}
-              </Text>
-              <TouchableOpacity onPress={() => setSheet(null)} hitSlop={8}>
-                <X size={20} color={t.textSecondary} />
-              </TouchableOpacity>
-            </View>
-            <ScrollView style={{ maxHeight: 380 }}>
-              {sheetOptions.map((o) => (
-                <TouchableOpacity
-                  key={o.label}
-                  onPress={() => { o.onPick(); setSheet(null); }}
-                  style={[styles.option, o.selected && { backgroundColor: t.badgeBg }]}
-                >
-                  <Text style={{ flex: 1, fontSize: 14, fontWeight: o.selected ? '700' : '500', color: o.selected ? t.badgeText : t.textPrimary }}>
-                    {o.label}
-                  </Text>
-                  {o.selected && <Check size={16} color={t.brand} />}
-                </TouchableOpacity>
-              ))}
-            </ScrollView>
-          </View>
-        </View>
-      </Modal>
     </View>
   );
 }
@@ -489,40 +441,26 @@ export default function AgentAttendance() {
 const styles = StyleSheet.create({
   rowCenter: { flexDirection: 'row', alignItems: 'center' },
   rowBetween: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
-
-  topBar: { paddingHorizontal: 16, paddingTop: 12, paddingBottom: 12, borderBottomWidth: 1, gap: 12 },
-  iconBtn: { width: 36, height: 36, borderRadius: 12, alignItems: 'center', justifyContent: 'center' },
-  search: { height: 42, borderRadius: 14, borderWidth: 1, paddingHorizontal: 14, flexDirection: 'row', alignItems: 'center', gap: 8 },
+  dot: { width: 6, height: 6, borderRadius: 3 },
 
   statsRow: { flexDirection: 'row', gap: 8 },
-  stat: { flex: 1, alignItems: 'center', paddingVertical: 12, paddingHorizontal: 4, borderRadius: 14, borderWidth: 1 },
-  statIcon: { width: 30, height: 30, borderRadius: 9, alignItems: 'center', justifyContent: 'center', marginBottom: 6 },
-  statValue: { fontSize: 15, fontWeight: '800' },
-  statLabel: { fontSize: 10, fontWeight: '600', marginTop: 2 },
-
-  chip: { flexDirection: 'row', alignItems: 'center', gap: 4, paddingHorizontal: 12, height: 34, borderRadius: 17, borderWidth: 1 },
-  countChip: { paddingHorizontal: 8, paddingVertical: 2, borderRadius: 10 },
+  stat: { flex: 1, alignItems: 'center', paddingVertical: 12, paddingHorizontal: 2, borderRadius: 14, borderWidth: 1 },
+  statValue: { fontSize: 16, fontWeight: '800' },
+  statLabel: { fontSize: 9, fontWeight: '700', marginTop: 3, letterSpacing: 0.3 },
 
   card: { borderRadius: 16, borderWidth: 1, padding: 14 },
-  avatar: { width: 42, height: 42, borderRadius: 21, alignItems: 'center', justifyContent: 'center', marginRight: 12, overflow: 'hidden' },
-  avatarImg: { width: 42, height: 42 },
+  avatar: { width: 46, height: 46, borderRadius: 23, alignItems: 'center', justifyContent: 'center', overflow: 'hidden' },
+  avatarImg: { width: 46, height: 46 },
   name: { fontSize: 15, fontWeight: '700' },
-  rolePill: { paddingHorizontal: 8, paddingVertical: 2, borderRadius: 8 },
-  perfPill: { paddingHorizontal: 9, paddingVertical: 4, borderRadius: 10, marginLeft: 8 },
-  smallLabel: { fontSize: 10, fontWeight: '700', letterSpacing: 0.5 },
-  track: { height: 6, borderRadius: 3, marginTop: 6, overflow: 'hidden' },
-  fill: { height: 6, borderRadius: 3 },
-  countsRow: { flexDirection: 'row', alignItems: 'center', marginTop: 14, paddingTop: 12, borderTopWidth: 1 },
-  countCell: { flex: 1, alignItems: 'center' },
-  calBtn: { width: 36, height: 36, borderRadius: 10, alignItems: 'center', justifyContent: 'center', marginLeft: 8 },
+  pill: { flexDirection: 'row', alignItems: 'center', alignSelf: 'flex-start', gap: 5, paddingHorizontal: 8, paddingVertical: 3, borderRadius: 8, marginTop: 6 },
+  ringWrap: { alignItems: 'center', justifyContent: 'center' },
+  ringCenter: { flex: 1, alignItems: 'center', justifyContent: 'center' },
+  metaRow: { flexDirection: 'row', alignItems: 'center', gap: 8, marginTop: 12, paddingTop: 10, borderTopWidth: 1 },
+  track: { flexDirection: 'row', height: 6, borderRadius: 3, overflow: 'hidden', marginTop: 12 },
 
-  empty: { borderRadius: 16, borderWidth: 1, padding: 28, alignItems: 'center', gap: 6 },
-  emptyTitle: { fontSize: 15, fontWeight: '700', marginTop: 4 },
-  primaryBtn: { paddingHorizontal: 20, height: 40, borderRadius: 12, alignItems: 'center', justifyContent: 'center', marginTop: 6 },
-  pageBtn: { width: 40, height: 36, borderRadius: 12, borderWidth: 1, alignItems: 'center', justifyContent: 'center' },
-
-  overlay: { flex: 1, backgroundColor: 'rgba(0,0,0,0.45)', justifyContent: 'flex-end' },
-  sheet: { borderTopLeftRadius: 24, borderTopRightRadius: 24, padding: 20, paddingBottom: 32 },
-  handle: { width: 40, height: 4, borderRadius: 2, alignSelf: 'center', marginBottom: 14 },
-  option: { flexDirection: 'row', alignItems: 'center', paddingHorizontal: 12, paddingVertical: 12, borderRadius: 12 },
+  empty: { borderRadius: 16, borderWidth: 1, padding: 28, alignItems: 'center', gap: 8 },
+  emptyIcon: { width: 56, height: 56, borderRadius: 18, alignItems: 'center', justifyContent: 'center' },
+  emptyTitle: { fontSize: 16, fontWeight: '700', marginTop: 4 },
+  emptyBody: { fontSize: 13, textAlign: 'center', lineHeight: 19 },
+  primaryBtn: { paddingHorizontal: 22, height: 46, borderRadius: 14, alignItems: 'center', justifyContent: 'center', marginTop: 8 },
 });

@@ -11,7 +11,10 @@ import { User } from '../models/User';
  */
 const saveSession = async (response: LoginResponse): Promise<void> => {
   if (!isLoginSuccess(response)) return;
-  await TokenStorage.saveTokens(response.data.token, '');
+  // Drop any refresh token left over from a previous session, then keep the one issued with this login
+  // so the app can renew the 8-hour access token (up to 30 days with "Remember me").
+  await TokenStorage.clearTokens();
+  await TokenStorage.saveTokens(response.data.token, response.data.refreshToken ?? '');
   const user: User = {
     username:         response.data.user.username,
     role:             response.data.user.role,
@@ -65,17 +68,6 @@ export const AuthService = {
     }
 
     return response;
-  },
-
-  logout: async (): Promise<void> => {
-    try {
-      await authApi.logout();
-    } catch (e) {
-      console.warn('API logout failed, performing local logout:', e);
-    } finally {
-      await TokenStorage.clearTokens();
-      await SessionStorage.clearUserSession();
-    }
   },
 
   forgotPassword: async (email: string): Promise<any> => {

@@ -113,7 +113,7 @@ export default function ForgotPasswordScreen() {
                             Check Your Inbox
                         </Text>
                         <Text style={{ fontSize: 15, color: subText, textAlign: 'center', lineHeight: 22, marginBottom: 8, maxWidth: 300 }}>
-                            We've sent a password reset link to
+                            If it belongs to an account, a reset code is on its way to
                         </Text>
                         <Text style={{ fontSize: 15, fontWeight: '700', color: brand, textAlign: 'center', marginBottom: 36 }}>
                             {email}

@@ -12,12 +12,12 @@ export const useForgotPassword = () => {
     setError(null);
     setIsSuccess(false);
     try {
-      await AuthService.forgotPassword(email);
+      const res = await AuthService.forgotPassword(email);
       setIsSuccess(true);
       Toast.show({
         type: 'success',
-        text1: 'Email Sent',
-        text2: 'Instructions have been sent to your email.',
+        text1: 'Check your email',
+        text2: res?.message || 'If the address belongs to an account, a reset code is on its way.',
       });
       return true;
     } catch (err: any) {

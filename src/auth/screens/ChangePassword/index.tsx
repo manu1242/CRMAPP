@@ -2,7 +2,6 @@ import React, { useState } from 'react';
 import {
   View,
   Text,
-  TextInput,
   TouchableOpacity,
   ActivityIndicator,
   StyleSheet,
@@ -19,10 +18,9 @@ import {
   ArrowLeft,
   KeyRound,
   Lock,
-  Eye,
-  EyeOff,
   CheckCircle2,
 } from 'lucide-react-native';
+import PasswordInput from '../../components/PasswordInput';
 
 export default function ChangePasswordScreen() {
   const router = useRouter();
@@ -40,9 +38,6 @@ export default function ChangePasswordScreen() {
   const [newPassword, setNewPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
 
-  const [showCurrent, setShowCurrent] = useState(false);
-  const [showNew, setShowNew] = useState(false);
-  const [showConfirm, setShowConfirm] = useState(false);
 
   const [isLoading, setIsLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -142,21 +137,16 @@ export default function ChangePasswordScreen() {
                 <Text style={[styles.label, { color: textColor }]}>Current Password</Text>
                 <View style={[styles.inputContainer, { borderColor: borderCol, backgroundColor: isDark ? 'rgba(255,255,255,0.02)' : 'rgba(0,0,0,0.01)' }]}>
                   <Lock size={16} color={subTextColor} style={styles.inputIcon} />
-                  <TextInput
-                    key={`current-${showCurrent}`}
+                  <PasswordInput
                     style={[styles.input, { color: textColor }]}
-                    secureTextEntry={!showCurrent}
                     value={currentPassword}
                     onChangeText={setCurrentPassword}
                     placeholder="Enter current password"
                     placeholderTextColor={subTextColor}
-                    keyboardAppearance={isDark ? 'dark' : 'light'}
-                    autoCorrect={false}
                     returnKeyType="next"
+                    containerStyle={{ flex: 1 }}
+                    subject="current password"
                   />
-                  <TouchableOpacity onPress={() => setShowCurrent(!showCurrent)} style={styles.eyeBtn} hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}>
-                    {showCurrent ? <EyeOff size={16} color={subTextColor} /> : <Eye size={16} color={subTextColor} />}
-                  </TouchableOpacity>
                 </View>
               </View>
 
@@ -165,21 +155,16 @@ export default function ChangePasswordScreen() {
                 <Text style={[styles.label, { color: textColor }]}>New Password</Text>
                 <View style={[styles.inputContainer, { borderColor: borderCol, backgroundColor: isDark ? 'rgba(255,255,255,0.02)' : 'rgba(0,0,0,0.01)' }]}>
                   <Lock size={16} color={subTextColor} style={styles.inputIcon} />
-                  <TextInput
-                    key={`new-${showNew}`}
+                  <PasswordInput
                     style={[styles.input, { color: textColor }]}
-                    secureTextEntry={!showNew}
                     value={newPassword}
                     onChangeText={setNewPassword}
                     placeholder="Enter new password (min. 6 chars)"
                     placeholderTextColor={subTextColor}
-                    keyboardAppearance={isDark ? 'dark' : 'light'}
-                    autoCorrect={false}
                     returnKeyType="next"
+                    containerStyle={{ flex: 1 }}
+                    subject="new password"
                   />
-                  <TouchableOpacity onPress={() => setShowNew(!showNew)} style={styles.eyeBtn} hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}>
-                    {showNew ? <EyeOff size={16} color={subTextColor} /> : <Eye size={16} color={subTextColor} />}
-                  </TouchableOpacity>
                 </View>
               </View>
 
@@ -188,22 +173,17 @@ export default function ChangePasswordScreen() {
                 <Text style={[styles.label, { color: textColor }]}>Confirm New Password</Text>
                 <View style={[styles.inputContainer, { borderColor: borderCol, backgroundColor: isDark ? 'rgba(255,255,255,0.02)' : 'rgba(0,0,0,0.01)' }]}>
                   <Lock size={16} color={subTextColor} style={styles.inputIcon} />
-                  <TextInput
-                    key={`confirm-${showConfirm}`}
+                  <PasswordInput
                     style={[styles.input, { color: textColor }]}
-                    secureTextEntry={!showConfirm}
                     value={confirmPassword}
                     onChangeText={setConfirmPassword}
                     placeholder="Re-enter new password"
                     placeholderTextColor={subTextColor}
-                    keyboardAppearance={isDark ? 'dark' : 'light'}
-                    autoCorrect={false}
                     returnKeyType="done"
                     onSubmitEditing={handleChange}
+                    containerStyle={{ flex: 1 }}
+                    subject="password confirmation"
                   />
-                  <TouchableOpacity onPress={() => setShowConfirm(!showConfirm)} style={styles.eyeBtn} hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}>
-                    {showConfirm ? <EyeOff size={16} color={subTextColor} /> : <Eye size={16} color={subTextColor} />}
-                  </TouchableOpacity>
                 </View>
               </View>
 
@@ -317,9 +297,6 @@ const styles = StyleSheet.create({
     flex: 1,
     fontSize: 13,
     paddingVertical: 8,
-  },
-  eyeBtn: {
-    padding: 4,
   },
   errorContainer: {
     backgroundColor: 'rgba(239, 68, 68, 0.08)',

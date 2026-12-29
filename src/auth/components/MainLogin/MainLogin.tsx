@@ -22,6 +22,8 @@ import { useTheme } from '../../../contexts/ThemeContext';
 import { useSafeObserve } from '../../../api/observe';
 import { getAdminTheme } from '../../../theme/adminTheme';
 import { BlurView } from 'expo-blur';
+import { postLoginRoute } from '../../utils/postLoginRoute';
+import PasswordInput from '../PasswordInput';
 
 const MainLogin = () => {
     const router = useRouter();
@@ -46,7 +48,6 @@ const MainLogin = () => {
     // State
     const [loginUsername, setLoginUsername] = useState('');
     const [loginPassword, setLoginPassword] = useState('');
-    const [showLoginPassword, setShowLoginPassword] = useState(false);
     const [rememberMe, setRememberMe] = useState(false);
 
     // Load remembered credentials on mount
@@ -77,20 +78,8 @@ const MainLogin = () => {
 
     React.useEffect(() => {
         if (isAuthenticated && user) {
-            const role = user?.role?.trim()?.toLowerCase();
-            if (role === 'superadmin') {
-                router.replace('/superadmin/dashboard');
-            } else if (role === 'partner') {
-                router.replace('/admin/PartnerDashboard');
-            } else if (role === 'agent' || role === 'sales') {
-                router.replace({ pathname: '/admin/dashboard', params: { tab: 'sales' } } as any);
-            } else if (role === 'admin') {
-                router.replace('/admin/dashboard');
-            } else if (user.tenantId && user.tenantId > 0) {
-                router.replace('/admin/dashboard');
-            } else {
-                router.replace('/select-workspace');
-            }
+            // Web RedirectAfterLoginAsync: Admin → dashboard, Partner → leads, staff → My Targets
+            router.replace(postLoginRoute(user) as any);
         }
     }, [isAuthenticated, user, router]);
 
@@ -124,20 +113,7 @@ const MainLogin = () => {
         const result = await login({ username: trimmedUsername, password: loginPassword, rememberMe });
         if (result === 'success') {
             const currentUser = useAuthStore.getState().user;
-            const role = currentUser?.role?.trim()?.toLowerCase();
-            if (role === 'superadmin') {
-                router.replace('/superadmin/dashboard');
-            } else if (role === 'partner') {
-                router.replace('/admin/PartnerDashboard');
-            } else if (role === 'agent' || role === 'sales') {
-                router.replace({ pathname: '/admin/dashboard', params: { tab: 'sales' } } as any);
-            } else if (role === 'admin') {
-                router.replace('/admin/dashboard');
-            } else if (currentUser?.tenantId && currentUser.tenantId > 0) {
-                router.replace('/admin/dashboard');
-            } else {
-                router.replace('/select-workspace');
-            }
+            router.replace(postLoginRoute(currentUser) as any);
         }
     };
 
@@ -333,7 +309,7 @@ const MainLogin = () => {
                         paddingHorizontal: 12,
                     }}>
                         <Ionicons name="lock-closed-outline" size={18} color={iconColor} style={{ marginRight: 10 }} />
-                        <TextInput
+                        <PasswordInput
                             style={{
                                 flex: 1,
                                 fontSize: 14,
@@ -343,18 +319,8 @@ const MainLogin = () => {
                             onChangeText={setLoginPassword}
                             placeholder="••••••••"
                             placeholderTextColor={placeholderColor}
-                            keyboardAppearance={isDark ? 'dark' : 'light'}
-                            secureTextEntry={!showLoginPassword}
-                            autoCapitalize="none"
-                            autoCorrect={false}
+                            containerStyle={{ flex: 1 }}
                         />
-                        <TouchableOpacity onPress={() => setShowLoginPassword(!showLoginPassword)} style={{ padding: 4 }}>
-                            <Ionicons
-                                name={showLoginPassword ? "eye-off-outline" : "eye-outline"}
-                                size={18}
-                                color={iconColor}
-                            />
-                        </TouchableOpacity>
                     </View>
                 </View>
 

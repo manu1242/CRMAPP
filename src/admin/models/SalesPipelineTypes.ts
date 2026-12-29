@@ -1,3 +1,4 @@
+import { DEFAULT_LEAD_STAGES } from '../../utils/leadStageReason';
 import { LeadItem } from './LeadTypes';
 
 export interface SalesPipelineStageGroup {
@@ -8,22 +9,12 @@ export interface SalesPipelineStageGroup {
   leads: LeadItem[];
 }
 
-// Canonical 8 stages matching CRMweb (Views/SalesPipelines/Index.cshtml)
-export const CANONICAL_PIPELINE_STAGES = [
-  'New',
-  'Office Meeting',
-  'Site Visit Requested',
-  'Site Visit Done',
-  'Quotation',
-  'Quotation Sent',
-  'Negotiation',
-  'Booked',
-] as const;
+// Web LeadStageCatalog.DefaultStages (board columns before the API answers)
+export const CANONICAL_PIPELINE_STAGES = DEFAULT_LEAD_STAGES;
 
 // Web Sales Pipeline column titles (stage key stays the same)
+// (070d3a0: columns show the stage name itself; "Contacted" is now its own stage)
 const WEB_STAGE_LABELS: Record<string, string> = {
-  'office meeting': 'Contacted',
-  'contacted': 'Contacted',
   'site visited': 'Site Visit Done',
   'site visit done': 'Site Visit Done',
 };
@@ -52,6 +43,8 @@ export function formatCardDate(dateStr?: string | null): string {
 export interface UpdateLeadStagePayload {
   leadId: number;
   newStage: string;
+  /** Required by the server for Junk / Dummy Lead / No Requirement */
+  stageReason?: string;
 }
 
 export interface UpdateLeadStageResponseData {

@@ -8,6 +8,7 @@ import {
   ActivityIndicator,
   RefreshControl,
   Modal,
+  Alert,
 } from 'react-native';
 import Toast from 'react-native-toast-message';
 import { useRouter } from 'expo-router';
@@ -25,7 +26,9 @@ import {
   Save,
   ArrowLeft,
   ChevronRight,
+  Trash2,
 } from 'lucide-react-native';
+import ScreenHeader from '../../../admin/components/ScreenHeader';
 import {
   roleManagementService,
   RoleItem,
@@ -35,17 +38,21 @@ import { useRolePermissionsStore } from '../../../hooks/useRolePermissionsStore'
 import { useBottomNavSpacing } from '../../../hooks/useBottomNavSpacing';
 import { usePermissions } from '../../../authorization/hooks/usePermission';
 
+import { useAuthStore } from '../../../auth/store/authStore';
 export default function RolesManagement() {
   const router = useRouter();
   const { isDark } = useTheme();
   const adminTheme = getAdminTheme(isDark);
   const { bottomSpacing } = useBottomNavSpacing();
-  const { isAdmin, hasModuleAccess } = usePermissions();
+  const { isAdmin, hasModuleAccess, can } = usePermissions();
+  // Web Roles page: Add needs Create on Roles Management
+  const canAddRole = isAdmin || can('Create', '/admin/usemanagement/RolesManagement');
 
   const canAccessUserMgmt = isAdmin || hasModuleAccess('User Management');
 
   // Guard: Only visible to Admin, or other roles if Admin explicitly granted access
   useEffect(() => {
+    if (!useAuthStore.getState().isAuthenticated) return; // logged out: AuthGuard handles routing
     if (!canAccessUserMgmt) {
       router.replace('/admin/dashboard');
     }
@@ -63,6 +70,12 @@ export default function RolesManagement() {
 
   const [roles, setRoles] = useState<RoleItem[]>([]);
   const [search, setSearch] = useState('');
+  // Debounced search (was a refetch on every keystroke)
+  const [searchInput, setSearchInput] = useState('');
+  useEffect(() => {
+    const id = setTimeout(() => setSearch(searchInput.trim()), 400);
+    return () => clearTimeout(id);
+  }, [searchInput]);
 
 
 
@@ -167,211 +180,113 @@ export default function RolesManagement() {
     }
   };
 
-  return (
-    <View style={{ flex: 1, backgroundColor: bgColor}}>
-      {/* Top Search & Actions Bar */}
-      <View
-        style={{
-          paddingHorizontal: 16,
-          paddingVertical: 12,
-          backgroundColor: cardBg,
-          borderBottomWidth: 1,
-          borderBottomColor: borderCol,
-          flexDirection: 'row',
-          alignItems: 'center',
-          gap: 10,
-        }}
-      >
-        {/* Search Bar Input */}
-        <View
-          style={{
-            flex: 1,
-            height: 40,
-            borderRadius: 10,
-            borderWidth: 1,
-            borderColor: borderCol,
-            paddingHorizontal: 12,
-            flexDirection: 'row',
-            alignItems: 'center',
-            backgroundColor: bgColor,
-          }}
-        >
-          <Search size={16} color={subTextColor} style={{ marginRight: 8 }} />
-          <TextInput
-            style={{ flex: 1, color: textColor, fontSize: 13 }}
-            placeholder="Search roles..."
-            placeholderTextColor={subTextColor}
-            value={search}
-            onChangeText={setSearch}
-          />
-          {search ? (
-            <TouchableOpacity onPress={() => setSearch('')}>
-              <X size={16} color={subTextColor} />
-            </TouchableOpacity>
-          ) : null}
-        </View>
+  // Web DeleteRoles: Admin only; system roles can't be deleted (the API also blocks roles still in use)
+  const SYSTEM_ROLES = ['admin', 'partner', 'agent', 'sales', 'superadmin'];
+  const canDeleteRole = (r: RoleItem) => isAdmin && !SYSTEM_ROLES.includes((r.roleName || '').trim().toLowerCase());
+  const confirmDelete = (r: RoleItem) =>
+    Alert.alert('Delete role?', `Delete the "${r.roleName}" role? Roles assigned to users can't be deleted.`, [
+      { text: 'Cancel', style: 'cancel' },
+      {
+        text: 'Delete',
+        style: 'destructive',
+        onPress: async () => {
+          try {
+            const res = await roleManagementService.deleteRole(r.id);
+            Toast.show({ type: res?.success === false ? 'error' : 'success', text1: res?.message || 'Role deleted' });
+            fetchRoles();
+          } catch (err: any) {
+            Toast.show({ type: 'error', text1: 'Delete failed', text2: err?.response?.data?.message || err.message });
+          }
+        },
+      },
+    ]);
 
-        {/* Add Role Button */}
-        <TouchableOpacity
-          onPress={() => setIsAddModalOpen(true)}
-          style={{
-            backgroundColor: '#10b981',
-            paddingHorizontal: 14,
-            height: 40,
-            borderRadius: 10,
-            flexDirection: 'row',
-            alignItems: 'center',
-            justifyContent: 'center',
-            gap: 6,
-          }}
-        >
-          <Plus size={16} color="#ffffff" />
-          <Text style={{ color: '#ffffff', fontWeight: '600', fontSize: 13 }}>Add Role</Text>
-        </TouchableOpacity>
-      </View>
+  const ghostBtn = {
+    flexDirection: 'row' as const,
+    alignItems: 'center' as const,
+    gap: 5,
+    height: 32,
+    paddingHorizontal: 10,
+    borderRadius: 10,
+    borderWidth: 1,
+    borderColor: borderCol,
+  };
+
+  return (
+    <View style={{ flex: 1, backgroundColor: bgColor }}>
+      {/* Shared list header: back · title · + · search */}
+      <ScreenHeader
+        title="Roles Management"
+        subtitle={loading ? 'Roles and permissions' : `${roles.length} ${roles.length === 1 ? 'role' : 'roles'}`}
+        actions={canAddRole ? [{ key: 'add', icon: Plus, label: 'Add role', primary: true, onPress: () => setIsAddModalOpen(true) }] : []}
+        search={{ value: searchInput, onChangeText: setSearchInput, placeholder: 'Search roles...' }}
+      />
 
       <ScrollView
         style={{ flex: 1 }}
-        contentContainerStyle={{ padding: 16, paddingBottom: bottomSpacing, flexGrow: 1 }}
-        refreshControl={
-          <RefreshControl refreshing={refreshing} onRefresh={() => fetchRoles(true)} />
-        }
+        contentContainerStyle={{ paddingHorizontal: 16, paddingTop: 4, paddingBottom: bottomSpacing, flexGrow: 1 }}
+        refreshControl={<RefreshControl refreshing={refreshing} onRefresh={() => fetchRoles(true)} colors={[adminTheme.brand]} tintColor={adminTheme.brand} />}
       >
-        {/* Roles List */}
         {loading ? (
           <View style={{ paddingVertical: 40, alignItems: 'center' }}>
-            <ActivityIndicator size="large" color="#10b981" />
+            <ActivityIndicator size="large" color={adminTheme.brand} />
             <Text style={{ marginTop: 12, color: subTextColor, fontSize: 13 }}>Loading roles...</Text>
           </View>
         ) : error ? (
-          <View
-            style={{
-              padding: 20,
-              backgroundColor: '#ef444410',
-              borderRadius: 14,
-              alignItems: 'center',
-              borderWidth: 1,
-              borderColor: '#ef444430',
-            }}
-          >
-            <AlertCircle size={32} color="#ef4444" />
-            <Text style={{ color: '#ef4444', fontWeight: '600', marginTop: 8, fontSize: 14 }}>
-              {error}
-            </Text>
-            <TouchableOpacity
-              onPress={() => fetchRoles()}
-              style={{
-                marginTop: 12,
-                backgroundColor: '#ef4444',
-                paddingHorizontal: 16,
-                paddingVertical: 8,
-                borderRadius: 8,
-              }}
-            >
-              <Text style={{ color: '#fff', fontWeight: '600', fontSize: 12 }}>Retry</Text>
+          <View style={{ padding: 24, backgroundColor: cardBg, borderRadius: 16, alignItems: 'center', borderWidth: 1, borderColor: borderCol, gap: 6 }}>
+            <AlertCircle size={30} color={subTextColor} />
+            <Text style={{ color: textColor, fontWeight: '700', fontSize: 14, textAlign: 'center' }}>{error}</Text>
+            <TouchableOpacity onPress={() => fetchRoles()} style={{ marginTop: 8, backgroundColor: adminTheme.brand, paddingHorizontal: 18, height: 40, borderRadius: 12, justifyContent: 'center' }}>
+              <Text style={{ color: '#fff', fontWeight: '700', fontSize: 13 }}>Try again</Text>
             </TouchableOpacity>
           </View>
         ) : roles.length === 0 ? (
-          <View
-            style={{
-              padding: 30,
-              backgroundColor: cardBg,
-              borderRadius: 14,
-              alignItems: 'center',
-              borderWidth: 1,
-              borderColor: borderCol,
-            }}
-          >
-            <Shield size={36} color={subTextColor} />
-            <Text style={{ color: textColor, fontWeight: '600', marginTop: 10, fontSize: 15 }}>
-              No Roles Found
-            </Text>
-            <Text style={{ color: subTextColor, fontSize: 12, marginTop: 4 }}>
-              Create a new role to manage user permissions
-            </Text>
+          <View style={{ padding: 30, backgroundColor: cardBg, borderRadius: 16, alignItems: 'center', borderWidth: 1, borderColor: borderCol }}>
+            <Shield size={34} color={subTextColor} />
+            <Text style={{ color: textColor, fontWeight: '700', marginTop: 10, fontSize: 15 }}>No roles found</Text>
+            <Text style={{ color: subTextColor, fontSize: 12, marginTop: 4 }}>Create a role to manage user permissions.</Text>
           </View>
         ) : (
-          <View style={{ gap: 12 }}>
+          <View style={{ gap: 10 }}>
             {roles.map((r) => (
-              <View
-                key={r.id}
-                style={{
-                  backgroundColor: cardBg,
-                  borderRadius: 14,
-                  borderWidth: 1,
-                  borderColor: borderCol,
-                  padding: 16,
-                }}
-              >
-                <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
-                  <View style={{ flex: 1 }}>
-                    <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
-                      <Text style={{ fontSize: 16, fontWeight: '700', color: textColor }}>
-                        {r.roleName}
-                      </Text>
-                      {r.roleName === 'Admin' && (
-                        <View
-                          style={{
-                            paddingHorizontal: 8,
-                            paddingVertical: 2,
-                            borderRadius: 10,
-                            backgroundColor: '#10b98115',
-                          }}
-                        >
-                          <Text style={{ fontSize: 10, color: '#10b981', fontWeight: '700' }}>
-                            Default
-                          </Text>
-                        </View>
-                      )}
-                    </View>
-
-                    <Text style={{ fontSize: 12, color: subTextColor, marginTop: 2 }}>
-                      {r.accessType || 'Page-Specific Access Rules'}
-                    </Text>
-
-                    {r.allowedModules ? (
-                      <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6, marginTop: 8 }}>
-                        {r.allowedModules.split(',').map((mod) => (
-                          <View
-                            key={mod}
-                            style={{
-                              paddingHorizontal: 8,
-                              paddingVertical: 3,
-                              borderRadius: 6,
-                              backgroundColor: bgColor,
-                              borderWidth: 1,
-                              borderColor: borderCol,
-                            }}
-                          >
-                            <Text style={{ fontSize: 11, color: textColor, fontWeight: '500' }}>
-                              {mod.trim()}
-                            </Text>
-                          </View>
-                        ))}
-                      </View>
-                    ) : null}
+              <View key={r.id} style={{ backgroundColor: cardBg, borderRadius: 16, borderWidth: 1, borderColor: borderCol, padding: 14 }}>
+                <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12 }}>
+                  <View style={{ width: 40, height: 40, borderRadius: 20, backgroundColor: adminTheme.inputBg, alignItems: 'center', justifyContent: 'center' }}>
+                    <Shield size={17} color={textColor} />
                   </View>
+                  <View style={{ flex: 1 }}>
+                    <Text style={{ fontSize: 15, fontWeight: '700', color: textColor }} numberOfLines={1}>{r.roleName}</Text>
+                    <Text style={{ fontSize: 12, color: subTextColor, marginTop: 2 }}>
+                      {SYSTEM_ROLES.includes((r.roleName || '').toLowerCase()) ? 'System role · ' : ''}
+                      {r.accessType || 'Page-specific access'}
+                    </Text>
+                  </View>
+                </View>
 
-                  {/* Configure Permissions Button */}
+                {r.allowedModules ? (
+                  <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6, marginTop: 10 }}>
+                    {r.allowedModules.split(',').filter((m) => m.trim()).map((mod) => (
+                      <View key={mod} style={{ paddingHorizontal: 8, paddingVertical: 3, borderRadius: 8, backgroundColor: adminTheme.inputBg }}>
+                        <Text style={{ fontSize: 11, color: textColor, fontWeight: '600' }}>{mod.trim()}</Text>
+                      </View>
+                    ))}
+                  </View>
+                ) : null}
+
+                <View style={{ flexDirection: 'row', gap: 8, marginTop: 12, paddingTop: 12, borderTopWidth: 1, borderTopColor: borderCol }}>
                   <TouchableOpacity
                     onPress={() => router.push({ pathname: '/admin/usemanagement/RolePermissions', params: { roleName: r.roleName } })}
-                    style={{
-                      paddingHorizontal: 12,
-                      paddingVertical: 8,
-                      borderRadius: 10,
-                      backgroundColor: '#10b98115',
-                      borderWidth: 1,
-                      borderColor: '#10b98140',
-                      flexDirection: 'row',
-                      alignItems: 'center',
-                      gap: 6,
-                    }}
+                    style={ghostBtn}
                   >
-                    <Settings size={14} color="#10b981" />
-                    <Text style={{ color: '#10b981', fontSize: 12, fontWeight: '600' }}>
-                      Permissions
-                    </Text>
+                    <Settings size={13} color={textColor} />
+                    <Text style={{ fontSize: 12, fontWeight: '600', color: textColor }}>Permissions</Text>
                   </TouchableOpacity>
+                  {canDeleteRole(r) && (
+                    <TouchableOpacity onPress={() => confirmDelete(r)} style={ghostBtn} accessibilityLabel={`Delete ${r.roleName}`}>
+                      <Trash2 size={13} color="#ef4444" />
+                      <Text style={{ fontSize: 12, fontWeight: '600', color: '#ef4444' }}>Delete</Text>
+                    </TouchableOpacity>
+                  )}
                 </View>
               </View>
             ))}
@@ -467,7 +382,7 @@ export default function RolesManagement() {
                   flex: 1,
                   height: 42,
                   borderRadius: 8,
-                  backgroundColor: '#10b981',
+                  backgroundColor: adminTheme.brand,
                   justifyContent: 'center',
                   alignItems: 'center',
                 }}

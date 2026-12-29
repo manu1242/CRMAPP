@@ -16,10 +16,8 @@ import {
 import { useRouter } from 'expo-router';
 import { Image as ExpoImage } from 'expo-image';
 import {
-  Search,
   Filter,
   ChevronDown,
-  ChevronUp,
   Check,
   Plus,
   Trash2,
@@ -37,6 +35,7 @@ import {
   X,
   RotateCcw,
 } from 'lucide-react-native';
+import ScreenHeader from '../../../admin/components/ScreenHeader';
 import Toast from 'react-native-toast-message';
 import { exportToExcel, exportToCSV } from '../../../Services/exportService';
 
@@ -132,8 +131,6 @@ export default function PropertiesScreen() {
 
   // Inline panel open states (no modals)
   const [showFilters, setShowFilters] = useState(false);
-  const [isExportOpen, setExportOpen] = useState(false);
-  const [isOperationsOpen, setOperationsOpen] = useState(false);
   const [isLocationOpen, setLocationOpen] = useState(false);
   const [isBuilderOpen, setBuilderOpen] = useState(false);
   const [isExecOpen, setExecOpen] = useState(false);
@@ -176,8 +173,6 @@ export default function PropertiesScreen() {
   };
 
   const closeAllDropdowns = () => {
-    setExportOpen(false);
-    setOperationsOpen(false);
     setLocationOpen(false);
     setBuilderOpen(false);
     setExecOpen(false);
@@ -386,6 +381,30 @@ export default function PropertiesScreen() {
 
   return (
     <View style={[styles.container, { backgroundColor: bgColor }]}>
+      {/* Same header as Leads: back · title · add · filter · search · ⋮ (export, bulk upload) */}
+      <ScreenHeader
+        title="Properties"
+        subtitle={`${filteredProperties.length} ${filteredProperties.length === 1 ? 'property' : 'properties'}`}
+        actions={[
+          ...(canCreate('Properties')
+            ? [{ key: 'add', icon: Plus, label: 'Add property', primary: true, onPress: () => router.push('/admin/properties/add-property') }]
+            : []),
+          {
+            key: 'filter',
+            icon: Filter,
+            label: 'Filters',
+            onPress: () => setShowFilters(!showFilters),
+            active: hasActiveFilters,
+            badge: activeFilterCount || undefined,
+          },
+        ]}
+        search={{ value: search, onChangeText: setSearch, placeholder: 'Search by name, builder, location...' }}
+        menu={[
+          { key: 'csv', label: 'Export CSV', icon: Download, onPress: handleExportCSV },
+          { key: 'excel', label: 'Export Excel', icon: Download, onPress: handleExportExcel },
+          ...(canCreate('Properties') ? [{ key: 'bulk', label: 'Bulk Upload', icon: Upload, onPress: handleBulkUpload }] : []),
+        ]}
+      />
       <ScrollView
         contentContainerStyle={{ paddingBottom: 120 }}
         showsVerticalScrollIndicator={false}
@@ -395,112 +414,6 @@ export default function PropertiesScreen() {
         onScroll={handleListScroll}
         scrollEventThrottle={200}
       >
-        {/* ── Top Bar: Search + Action Buttons ── */}
-        <View style={styles.topBar}>
-          {/* Search Box */}
-          <View style={[styles.searchBox, { backgroundColor: cardBg, borderColor: borderCol, flex: 1 }]}>
-            <Search size={18} color={subTextColor} />
-            <TextInput
-              style={[styles.searchInput, { color: textColor }]}
-              placeholder="Search by name, builder, location..."
-              placeholderTextColor={subTextColor}
-              value={search}
-              onChangeText={(t) => { setSearch(t); closeAllDropdowns(); }}
-            />
-            {search !== '' && (
-              <TouchableOpacity onPress={() => setSearch('')}>
-                <X size={16} color={subTextColor} />
-              </TouchableOpacity>
-            )}
-          </View>
-
-          {/* Filter Toggle with Badge Count */}
-          <TouchableOpacity
-            style={[
-              styles.iconBtn,
-              { backgroundColor: cardBg, borderColor: hasActiveFilters ? brandCol : borderCol }
-            ]}
-            onPress={() => { setShowFilters(!showFilters); closeAllDropdowns(); }}
-          >
-            <Filter size={16} color={hasActiveFilters ? brandCol : subTextColor} />
-            <Text style={{ color: hasActiveFilters ? brandCol : textColor, fontSize: 13, fontWeight: '600' }}>
-              {activeFilterCount > 0 ? `Filters (${activeFilterCount})` : 'Filters'}
-            </Text>
-            {hasActiveFilters && (
-              <View style={[styles.dot, { backgroundColor: brandCol }]} />
-            )}
-          </TouchableOpacity>
-
-          {/* Export Button */}
-          <View style={{ position: 'relative' }}>
-            <TouchableOpacity
-              style={[styles.iconBtn, { backgroundColor: inputBg, borderColor: borderCol }]}
-              onPress={() => { setExportOpen(!isExportOpen); setOperationsOpen(false); }}
-            >
-              <Download size={15} color={brandCol} />
-              <Text style={{ color: brandCol, fontSize: 13, fontWeight: '600' }}>Export</Text>
-              {isExportOpen ? <ChevronUp size={13} color={brandCol} /> : <ChevronDown size={13} color={brandCol} />}
-            </TouchableOpacity>
-
-            {isExportOpen && (
-              <View style={[styles.inlineDropdown, { backgroundColor: cardBg, borderColor: borderCol }]}>
-                <TouchableOpacity
-                  style={styles.inlineDropdownItem}
-                  onPress={() => { setExportOpen(false); handleExportCSV(); }}
-                >
-                  <Download size={14} color={subTextColor} />
-                  <Text style={{ color: textColor, fontSize: 13 }}>Export CSV</Text>
-                </TouchableOpacity>
-                <View style={[styles.ddivider, { backgroundColor: borderCol }]} />
-                <TouchableOpacity
-                  style={styles.inlineDropdownItem}
-                  onPress={() => { setExportOpen(false); handleExportExcel(); }}
-                >
-                  <Download size={14} color={subTextColor} />
-                  <Text style={{ color: textColor, fontSize: 13 }}>Export Excel</Text>
-                </TouchableOpacity>
-              </View>
-            )}
-          </View>
-
-          {/* Operations Button */}
-          {canCreate('Properties') && (
-            <View style={{ position: 'relative' }}>
-              <TouchableOpacity
-                style={[styles.addButton, { backgroundColor: brandCol }]}
-                onPress={() => { setOperationsOpen(!isOperationsOpen); setExportOpen(false); }}
-              >
-                <Plus size={16} color="#fff" />
-                <Text style={styles.addButtonText}>Operations</Text>
-                {isOperationsOpen ? <ChevronUp size={13} color="#fff" /> : <ChevronDown size={13} color="#fff" />}
-              </TouchableOpacity>
-
-              {isOperationsOpen && (
-                <View style={[styles.inlineDropdown, { backgroundColor: cardBg, borderColor: borderCol, right: 0, left: 'auto' as any }]}>
-                  <TouchableOpacity
-                    style={styles.inlineDropdownItem}
-                    onPress={() => {
-                      setOperationsOpen(false);
-                      router.push('/admin/properties/add-property');
-                    }}
-                  >
-                    <Plus size={14} color={subTextColor} />
-                    <Text style={{ color: textColor, fontSize: 13 }}>Add Property</Text>
-                  </TouchableOpacity>
-                  <View style={[styles.ddivider, { backgroundColor: borderCol }]} />
-                  <TouchableOpacity
-                    style={styles.inlineDropdownItem}
-                    onPress={() => { setOperationsOpen(false); handleBulkUpload(); }}
-                  >
-                    <Upload size={14} color={subTextColor} />
-                    <Text style={{ color: textColor, fontSize: 13 }}>Bulk Upload</Text>
-                  </TouchableOpacity>
-                </View>
-              )}
-            </View>
-          )}
-        </View>
-
         {/* ── Quick Chips / Removable Active Filter Chips (Web Parity) ── */}
         <View style={{ paddingHorizontal: 16, marginTop: 10 }}>
           <ScrollView
@@ -1038,85 +951,8 @@ const styles = StyleSheet.create({
   container: { flex: 1 },
 
   // Top Bar
-  topBar: {
-    paddingHorizontal: 16,
-    paddingTop: 16,
-    paddingBottom: 10,
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 8,
-    flexWrap: 'wrap',
-    zIndex: 100,
-  },
-  searchBox: {
-    height: 42,
-    borderWidth: 1,
-    borderRadius: 10,
-    paddingHorizontal: 12,
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 8,
-    minWidth: 200,
-  },
-  searchInput: {
-    flex: 1,
-    fontSize: 14,
-    height: '100%',
-  },
-  iconBtn: {
-    height: 42,
-    borderWidth: 1,
-    borderRadius: 10,
-    paddingHorizontal: 12,
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 6,
-  },
-  dot: {
-    width: 6,
-    height: 6,
-    borderRadius: 3,
-  },
-  addButton: {
-    height: 42,
-    paddingHorizontal: 14,
-    borderRadius: 10,
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 6,
-  },
-  addButtonText: {
-    color: '#fff',
-    fontWeight: '700',
-    fontSize: 13,
-  },
 
   // Inline Dropdown (Export / Operations)
-  inlineDropdown: {
-    position: 'absolute',
-    top: 46,
-    left: 0,
-    minWidth: 160,
-    borderRadius: 10,
-    borderWidth: 1,
-    paddingVertical: 4,
-    zIndex: 999,
-    shadowColor: '#000',
-    shadowOpacity: 0.15,
-    shadowRadius: 10,
-    elevation: 8,
-  },
-  inlineDropdownItem: {
-    paddingHorizontal: 14,
-    paddingVertical: 10,
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 8,
-  },
-  ddivider: {
-    height: 1,
-    marginHorizontal: 8,
-  },
 
   // Filters Panel
   filtersPanel: {

@@ -15,6 +15,27 @@ import SplashView from '../auth/components/onboarding/SplashView';
 import OnboardingView from '../auth/components/onboarding/OnboardingView';
 import { AppInitService, AppInitResult } from '../auth/services/AppInitService';
 import { useSafeObserve } from '../api/observe';
+import { usePermissionStore } from '../authorization/store/permissionStore';
+import { hydratePermissionsFromCache, startPermissionCache } from '../authorization/permissionCache';
+import { postLoginRoute } from '../auth/utils/postLoginRoute';
+
+const PERMISSIONS_WAIT_MS = 8000;
+
+/**
+ * Signed-in tenant user: use the cached permissions if present (instant; refreshed by permission sync
+ * right after), otherwise wait for the server — capped so a slow server can't hold the splash forever.
+ */
+async function ensurePermissionsReady(): Promise<void> {
+  const { isAuthenticated, user } = useAuthStore.getState();
+  if (!isAuthenticated || !user || user.role?.trim().toLowerCase() === 'superadmin') return;
+  startPermissionCache();
+  if (usePermissionStore.getState().myPermissions) return;
+  if (await hydratePermissionsFromCache()) return;
+  await Promise.race([
+    usePermissionStore.getState().fetchMyPermissions(true).catch(() => null),
+    new Promise((resolve) => setTimeout(resolve, PERMISSIONS_WAIT_MS)),
+  ]);
+}
 
 // ─── App state machine ────────────────────────────────────────────────────────
 type AppState =
@@ -90,6 +111,10 @@ export default function EntryScreen() {
       return;
     }
 
+    // Keep the splash until the role's permissions are ready, so the home screen / menu / bottom nav open
+    // already filtered (instead of a blank screen while /profile/permissions loads).
+    await ensurePermissionsReady();
+
     // All checks passed or clean fallback for initial onboarding/login
     setAppState('routing');
   }, [isAuthenticated]);
@@ -106,18 +131,7 @@ export default function EntryScreen() {
     if (onboardingCompleted === null) return;
 
     if (isAuthenticated) {
-      const role = user?.role?.trim()?.toLowerCase();
-      if (role === 'superadmin') {
-        router.replace('/superadmin/dashboard');
-      } else if (role === 'partner') {
-        router.replace('/admin/PartnerDashboard');
-      } else if (role === 'agent' || role === 'sales') {
-        router.replace({ pathname: '/admin/dashboard', params: { tab: 'sales' } } as any);
-      } else if (role === 'admin') {
-        router.replace('/admin/dashboard');
-      } else {
-        router.replace('/select-workspace');
-      }
+      router.replace(postLoginRoute(user) as any);
     } else {
       if (onboardingCompleted) {
         router.replace('/main-login');

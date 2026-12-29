@@ -116,6 +116,7 @@ export const ROUTE_MAP: Record<string, { module: string; controller: string; def
   '/admin/settings': { module: 'Settings', controller: 'Settings' },
   '/admin/settings/profile/Profile': { module: 'Settings', controller: 'Profile' },
   '/admin/settings/systemsettings/setting': { module: 'Settings', controller: 'Settings' },
+  '/admin/settings/company': { module: 'Settings', controller: 'Settings' },
   '/admin/settings/emailconfig/EmailConfig': { module: 'Settings', controller: 'EmailSettings' },
 
   // Subscriptions
@@ -135,7 +136,166 @@ export const ROUTE_MAP: Record<string, { module: string; controller: string; def
   '/admin/chatbot': { module: 'Chatbot', controller: 'Chatbot' },
 };
 
-export type ActionType = 'View' | 'Create' | 'Edit' | 'Delete' | 'Export' | 'BulkUpload';
+/**
+ * Mobile route → the web sidebar's canViewPage("Controller", "Action") key(s) for the same link
+ * (Views/Shared/_Layout.cshtml). A route is shown when ANY of its keys is granted. The server computes
+ * the keys with the web's PermissionService (`menuAccess`), so a change in the web's Role Management
+ * shows/hides the same links in the app.
+ */
+const DASHBOARD_KEYS = ['Home/Index', 'Home/SalesOverview', 'PartnerTracking/Index', 'Home/TeamDashboard', 'MilestoneTracking/Index'];
+
+export const ACTIVITY_MONITOR_ROUTE = '/admin/attendance/ActivityMonitor';
+
+export const WEB_MENU_ACCESS: Record<string, string[]> = {
+  // Dashboard
+  '/admin/dashboard': DASHBOARD_KEYS,
+  '/admin/dashboard?tab=admin': ['Home/Index'],
+  '/admin/dashboard?tab=sales': ['Home/SalesOverview'],
+  '/admin/PartnerDashboard': ['Home/SalesOverview'], // web: Partner's "Partner Dashboard" = Home/SalesOverview
+  '/admin/dashboard?tab=team': ['Home/TeamDashboard'],
+  '/admin/dashboard?tab=tracking': ['PartnerTracking/Index'],
+  '/admin/dashboard?tab=milestone': ['MilestoneTracking/Index'],
+
+  // Reports — the home grid is shown when ANY report link is (web: the Reports dropdown condition)
+  '/admin/reports': [
+    'Reports/LeadSource',
+    'Reports/AgentPerformance',
+    'Reports/Analytics',
+    'Reports/ResponseFollowUp',
+    'Reports/BookingsRevenue',
+    'Reports/LeadActivity',
+    'Reports/CustomBuilder',
+    'Reports/LeadResponseOfficeHours',
+  ],
+  '/admin/reports/lead-source': ['Reports/LeadSource'],
+  '/admin/reports/analytics': ['Reports/Analytics'],
+  '/admin/reports/agent-performance': ['Reports/AgentPerformance'],
+  '/admin/reports/response-followup': ['Reports/ResponseFollowUp'],
+  '/admin/reports/bookings-revenue': ['Reports/BookingsRevenue'],
+  '/admin/reports/lead-activity': ['Reports/LeadActivity'],
+  '/admin/reports/custom-builder': ['Reports/CustomBuilder'],
+  '/admin/reports/lead-office-hours': ['Reports/LeadResponseOfficeHours'],
+
+  // Leads & Properties
+  '/admin/leads': ['Leads/Index'],
+  '/admin/sales': ['SalesPipelines/Index'],
+  '/admin/Tasks': ['Tasks/Index'],
+  '/admin/unassigned': ['WebhookLeads/Index'],
+  '/admin/leads/LeadIntegrations': ['Integrations/LeadIntegrations'],
+  '/admin/properties': ['Properties/Index'],
+
+  // Sales
+  '/admin/SalesUnit/quotation': ['Quotations/Index'],
+  '/admin/SalesUnit/bookings': ['Bookings/Index'],
+  '/admin/SalesUnit/invoice': ['Invoices/Index'],
+  '/admin/SalesUnit/payments': ['Payments/Index'],
+
+  // Finance
+  '/admin/finance/expenses': ['Expenses/Index'],
+  '/admin/finance/revenue': ['Revenue/Index'],
+  '/admin/finance/profit': ['Profit/Index'],
+
+  // Team Management
+  '/admin/teammanagement/Agent': ['Agent/Index'],
+  '/admin/teammanagement/AgentDetails': ['Agent/Index'],
+  '/admin/teammanagement/CreateAgent': ['Agent/Index'],
+  '/admin/teammanagement/AgentLeadTracking': ['Leads/AgentTracking'],
+  '/admin/teammanagement/Employees': ['ManageUsers/Employees'],
+  '/admin/teammanagement/channelpartner': ['ManageUsers/PartnerApproval'],
+
+  // Attendance — web: "My Attendance" (Calendar) / "Agent Attendance" (AgentList)
+  '/admin/attendance/AgentCalender': ['Attendance/Calendar'],
+  '/admin/attendance/AgentAttendance': ['Attendance/AgentList'],
+
+  // Payouts
+  '/admin/payouts/AgentPayout': ['AgentPayout/Index'],
+  '/admin/payouts/PartnerPayout': ['ChannelPartnerPayout/Index', 'PartnerCommission/Index'],
+
+  // User Management
+  '/admin/users': ['ManageUsers/Index'],
+  '/admin/usemanagement/ManageUsers': ['ManageUsers/Index'],
+  '/admin/usemanagement/CreateUser': ['ManageUsers/Index'],
+  '/admin/usemanagement/EditUser': ['ManageUsers/Index'],
+  '/admin/usemanagement/RolesManagement': ['ManageUsers/Roles'],
+  '/admin/usemanagement/RolePermissions': ['ManageUsers/Roles'],
+
+  // Settings
+  '/admin/settings/profile': ['Profile/Index'],
+  '/admin/settings/company': ['Settings/Index'],
+  '/admin/settings/systemsettings': ['Settings/Index'],
+  '/admin/settings/emailconfig': ['EmailSettings/Index'],
+
+  // Subscriptions (web shows the whole group on Subscription/Plans)
+  '/admin/subscriptions': ['Subscription/Plans'],
+
+  // Payment & Banking
+  '/admin/paymentconfig': ['Financial/PaymentGateways'],
+  '/admin/bankaccountconfig': ['Financial/BankAccounts'],
+
+  // Marketing & AI
+  '/admin/testimonial': ['Settings/Testimonials'],
+  '/admin/chatbot': ['ChatbotDashboard/Index'],
+};
+
+/** Web keys for a route: exact match (incl. ?tab=…), else the longest parent route (e.g. /admin/leads/12 → /admin/leads). */
+export function resolveWebMenuKeys(route: string): string[] | null {
+  if (!route) return null;
+  if (WEB_MENU_ACCESS[route]) return WEB_MENU_ACCESS[route];
+  const clean = route.split('?')[0].replace(/\/+$/, '');
+  if (WEB_MENU_ACCESS[clean]) return WEB_MENU_ACCESS[clean];
+  const lower = clean.toLowerCase();
+  let best: string | null = null;
+  for (const key of Object.keys(WEB_MENU_ACCESS)) {
+    if (key.includes('?')) continue;
+    const k = key.toLowerCase();
+    if ((lower === k || lower.startsWith(`${k}/`)) && (!best || key.length > best.length)) best = key;
+  }
+  return best ? WEB_MENU_ACCESS[best] : null;
+}
+
+/** Is one web sidebar key ("Controller/Action") granted? Uses `menuAccess`, else the page's View permission. */
+export function isWebMenuKeyGranted(data: MyPermissionsData, key: string): boolean {
+  const lowerKey = key.toLowerCase();
+  if (data.menuAccess) {
+    const k = Object.keys(data.menuAccess).find((x) => x.toLowerCase() === lowerKey);
+    return k ? Boolean(data.menuAccess[k]) : false;
+  }
+  // Older server without menuAccess: fall back to the page's View permission
+  const pages = data.pagePermissions || {};
+  const pageKey = Object.keys(pages).find((x) => x.toLowerCase() === lowerKey);
+  if (!pageKey) return false;
+  const viewKey = Object.keys(pages[pageKey] || {}).find((p) => p.toLowerCase() === 'view');
+  return viewKey ? Boolean(pages[pageKey][viewKey]) : false;
+}
+
+/** pagePermissions[key][action] (case-insensitive). */
+function pageGrant(data: MyPermissionsData, key: string, action: string): boolean {
+  const pages = data.pagePermissions || {};
+  const pageKey = Object.keys(pages).find((x) => x.toLowerCase() === key.toLowerCase());
+  if (!pageKey) return false;
+  const perms = pages[pageKey] || {};
+  const actionKey = Object.keys(perms).find((p) => p.toLowerCase() === action.toLowerCase());
+  return actionKey ? Boolean(perms[actionKey]) : false;
+}
+
+/** Web page keys ("Controller/Action") a button check refers to. */
+function permissionKeysFor(data: MyPermissionsData, moduleOrKey: string): string[] {
+  const key = (moduleOrKey || '').trim();
+  if (!key) return [];
+  if (key.startsWith('/')) return resolveWebMenuKeys(key) ?? [];
+  if (key.includes('/')) return [key];
+  // Controller name → its main page (Controller/Index), else every page of that controller
+  const lower = key.toLowerCase();
+  const all = Object.keys(data.pagePermissions || {}).filter((k) => k.includes('/'));
+  const index = all.find((k) => k.toLowerCase() === `${lower}/index`);
+  if (index) return [index];
+  const ofController = all.filter((k) => k.toLowerCase().startsWith(`${lower}/`));
+  if (ofController.length) return ofController;
+  // Module names used by older screens ('Leads & Properties', 'Sales', …) → no page-level answer
+  return [];
+}
+
+export type ActionType = 'View' | 'ViewAll' | 'Create' | 'Edit' | 'Delete' | 'Export' | 'BulkUpload';
 
 interface PermissionState {
   myPermissions: MyPermissionsData | null;
@@ -150,6 +310,12 @@ interface PermissionState {
   fetchPermissions: (roleName: string) => Promise<void>;
   hasModuleAccess: (moduleNameOrId: string) => boolean;
   hasScreenAccess: (routeOrKey: string) => boolean;
+  /**
+   * Web sidebar parity: is this mobile route's link shown on the web for the user's role?
+   * Admin/SuperAdmin → true. Before permissions load → false (never show links optimistically).
+   * Routes with no web counterpart (e.g. /profile) → true.
+   */
+  canSeeRoute: (route: string) => boolean;
   can: (action: ActionType, moduleOrKey: string) => boolean;
   canView: (moduleOrKey: string) => boolean;
   canCreate: (moduleOrKey: string) => boolean;
@@ -233,112 +399,41 @@ export const usePermissionStore = create<PermissionState>((set, get) => ({
     });
   },
 
-  hasScreenAccess: (routeOrKey: string) => {
-    const { myPermissions, hasModuleAccess, can } = get();
-    if (!myPermissions) return true;
+  // Same rule as the menu: the web's per-page View permission (no hard-coded per-role route lists)
+  hasScreenAccess: (routeOrKey: string) => get().canSeeRoute(routeOrKey),
 
-    // SuperAdmin and Admin have full screen access
-    if (myPermissions.isSuperAdmin || myPermissions.isAdmin) {
-      return true;
-    }
-
-    // System settings are purely only for Admin
-    if (
-      routeOrKey === '/admin/settings' ||
-      routeOrKey.startsWith('/admin/settings/systemsettings') ||
-      routeOrKey.startsWith('/admin/settings/emailconfig')
-    ) {
-      if (!myPermissions.isAdmin) return false;
-    }
-
-    // Partner screen access scoping
-    if (myPermissions.isPartner) {
-      if (routeOrKey === '/admin/dashboard' || routeOrKey === '/admin/dashboard?tab=admin') return false; // Partner uses PartnerDashboard
-      if (routeOrKey.includes('/admin/usemanagement')) return false; // Partner cannot manage global roles
-      if (routeOrKey.includes('/admin/paymentconfig')) return false; // Partner cannot access tenant payment gateway config
-    }
-
-    // Agent screen access scoping
-    if (myPermissions.isAgent) {
-      if (routeOrKey === '/admin/dashboard?tab=admin' || routeOrKey === '/admin/PartnerDashboard') return false;
-      const agentAllowedRoutes = [
-        '/admin/dashboard',
-        '/admin/leads',
-        '/admin/sales',
-        '/admin/SalesUnit',
-        '/admin/Tasks',
-        '/admin/properties',
-        '/admin/attendance/AgentAttendance',
-        '/admin/payouts/AgentPayout',
-        '/admin/settings/profile',
-        '/profile',
-      ];
-      return agentAllowedRoutes.some((r) => routeOrKey.startsWith(r));
-    }
-
-    // Check route map
-    const cleanRoute = (routeOrKey || '').split('?')[0];
-    const mapped = ROUTE_MAP[cleanRoute] || ROUTE_MAP[routeOrKey];
-    if (mapped) {
-      if (!hasModuleAccess(mapped.module)) {
-        return false;
-      }
-      return can('View', mapped.controller);
-    }
-
-    return true;
+  canSeeRoute: (route: string) => {
+    const { myPermissions } = get();
+    if (!myPermissions) return false;
+    // The web decides this link with its own rule (Attendance Management), sent as a separate flag
+    if (route.split('?')[0] === ACTIVITY_MONITOR_ROUTE) return Boolean(myPermissions.canViewActivityMonitor);
+    const keys = resolveWebMenuKeys(route);
+    if (!keys) return true;
+    // The server's menuAccess is the web sidebar's own answer for this role — including Admin, where the
+    // web still applies plan conditions (e.g. Lead Integrations needs the plan's custom API access).
+    if (myPermissions.menuAccess) return keys.some((key) => isWebMenuKeyGranted(myPermissions, key));
+    // No menuAccess (old/cached data): never guess from page data — older servers marked every page as
+    // viewable for Agents/Partners, which showed links the API then refused (403). Admin only.
+    return Boolean(myPermissions.isSuperAdmin || myPermissions.isAdmin);
   },
 
+  /**
+   * Web parity for buttons: may this role do `action` (View/Create/Edit/Delete/Export/BulkUpload) on a page?
+   * `moduleOrKey` can be a controller name ('Leads', 'Expenses'), a web page key ('Leads/Details') or an app
+   * route ('/admin/finance/expenses'). Answers come from the server's pagePermissions, which are computed
+   * with the web's PermissionService — so a grant/revoke in the web's Role Management applies here.
+   */
   can: (action: ActionType, moduleOrKey: string) => {
-    const { myPermissions, hasModuleAccess } = get();
-    if (!myPermissions) return true;
+    const { myPermissions } = get();
+    if (!myPermissions) return false;
+    if (myPermissions.isSuperAdmin || myPermissions.isAdmin) return true;
 
-    // Full system administrators can perform all actions
-    if (myPermissions.isSuperAdmin || myPermissions.isAdmin || myPermissions.canCreateAll) {
-      return true;
-    }
-
-    // If moduleOrKey is a known route, resolve controller and module
-    const cleanKey = (moduleOrKey || '').split('?')[0];
-    let controller = moduleOrKey;
-    const mapped = ROUTE_MAP[cleanKey] || ROUTE_MAP[moduleOrKey];
-    if (mapped) {
-      if (!hasModuleAccess(mapped.module)) {
-        return false;
-      }
-      controller = mapped.controller;
-    } else {
-      // Check if it's a module name directly
-      if (!hasModuleAccess(moduleOrKey)) {
-        return false;
-      }
-    }
-
-    // View action: if module is allowed and no specific block exists, allow View
+    const keys = permissionKeysFor(myPermissions, moduleOrKey);
+    if (keys.length === 0) return false;
     if (action === 'View') {
-      return true;
+      return keys.some((k) => isWebMenuKeyGranted(myPermissions, k) || pageGrant(myPermissions, k, 'View'));
     }
-
-    // Check granular pagePermissions dictionary
-    const pages = myPermissions.pagePermissions || {};
-    const controllerKey = Object.keys(pages).find(
-      (k) => k.toLowerCase() === controller.toLowerCase() || k.toLowerCase().startsWith(`${controller.toLowerCase()}/`)
-    );
-
-    if (controllerKey && pages[controllerKey]) {
-      const perms = pages[controllerKey];
-      const matchKey = Object.keys(perms).find((p) => p.toLowerCase() === action.toLowerCase());
-      if (matchKey !== undefined) {
-        return Boolean(perms[matchKey]);
-      }
-    }
-
-    // Default: Agents and Managers with Read-Only do not have Delete/BulkUpload unless granted
-    if (myPermissions.isAgent && (action === 'Delete' || action === 'BulkUpload')) {
-      return false;
-    }
-
-    return true;
+    return keys.some((k) => pageGrant(myPermissions, k, action));
   },
 
   canView: (key: string) => get().can('View', key),

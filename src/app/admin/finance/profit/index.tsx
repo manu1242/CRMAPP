@@ -4,21 +4,16 @@ import {
     Text,
     ScrollView,
     TouchableOpacity,
-    TextInput,
     ActivityIndicator,
     StyleSheet,
     Modal,
     RefreshControl,
 } from 'react-native';
-import { useRouter } from 'expo-router';
 import Toast from 'react-native-toast-message';
 import { exportToExcel, exportToCSV } from '../../../../Services/exportService';
 import {
-    ArrowLeft,
-    Search,
     Calendar,
     X,
-    ChevronDown,
     ChevronLeft,
     ChevronRight,
     TrendingUp,
@@ -33,9 +28,9 @@ import {
     Wallet,
     Coins,
     Filter,
-    Download,
-    Check,
 } from 'lucide-react-native';
+import FilterSheet from '../../../../admin/components/FilterSheet';
+import ScreenHeader from '../../../../admin/components/ScreenHeader';
 import { useTheme } from '../../../../contexts/ThemeContext';
 import { getAdminTheme } from '../../../../theme/adminTheme';
 import { useBottomNavSpacing } from '../../../../hooks/useBottomNavSpacing';
@@ -104,7 +99,6 @@ interface LedgerItem {
 }
 
 export default function ProfitScreen() {
-    const router = useRouter();
     const { isDark } = useTheme();
     const theme = getAdminTheme(isDark);
     const { bottomSpacing } = useBottomNavSpacing();
@@ -112,6 +106,7 @@ export default function ProfitScreen() {
     // Filter & Search States
     const [searchInput, setSearchInput] = useState('');
     const [searchQuery, setSearchQuery] = useState('');
+    const [isFilterSheetOpen, setFilterSheetOpen] = useState(false);
     const [dateRangePreset, setDateRangePreset] = useState('Last 90 days');
     const [fromDate, setFromDate] = useState('');
     const [toDate, setToDate] = useState('');
@@ -378,6 +373,8 @@ export default function ProfitScreen() {
         return max;
     }, [monthlyComparison]);
 
+    const activeFilterCount = (activeTab !== 'All' ? 1 : 0) + (dateRangePreset !== 'Last 90 days' ? 1 : 0);
+
     const isAnyFilterActive =
         activeTab !== 'All' ||
         dateRangePreset !== 'Last 90 days' ||
@@ -386,18 +383,49 @@ export default function ProfitScreen() {
     return (
         <View style={[styles.container, { backgroundColor: theme.primaryBg }]}>
 
-            {/* Screen Header Bar with Back Handler */}
-            <View style={[styles.screenHeader, { backgroundColor: theme.primaryBg, borderBottomColor: theme.border }]}>
-                <TouchableOpacity
-                    onPress={() => router.back()}
-                    style={styles.backBtn}
-                    hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
-                    accessibilityLabel="Back"
-                >
-                    <ArrowLeft size={22} color={theme.textPrimary} />
-                </TouchableOpacity>
-                <Text style={[styles.screenHeaderTitle, { color: theme.textPrimary }]}>Profit</Text>
-            </View>
+            {/* Shared list header: back · title · actions · search (tap → full-width search bar) */}
+            <ScreenHeader
+                title="Profit"
+                actions={[
+                    ...([{ key: 'refresh', icon: RotateCcw, label: 'Refresh data', onPress: () => refetch() }]),
+                    { key: 'filter', icon: Filter, label: 'Filters', onPress: () => setFilterSheetOpen(true), active: activeFilterCount > 0, badge: activeFilterCount || undefined },
+                ]}
+                menu={[
+                    { key: 'excel', label: 'Export Excel (.xlsx)', icon: FileSpreadsheet, onPress: handleExportExcel },
+                    { key: 'csv', label: 'Export CSV (.csv)', icon: FileText, onPress: handleExportCSV },
+                ]}
+                search={{
+                    value: searchInput,
+                    onChangeText: setSearchInput,
+                    onSubmit: handleSearchSubmit,
+                    onClear: () => { setSearchInput(''); setSearchQuery(''); setPage(1); },
+                    placeholder: 'Search ledger entries, category...',
+                }}
+            />
+
+            {/* All filters in one sheet (header filter icon) */}
+            <FilterSheet
+                visible={isFilterSheetOpen}
+                onClose={() => setFilterSheetOpen(false)}
+                canReset={activeFilterCount > 0}
+                onReset={() => { resetFilters(); setFilterSheetOpen(false); }}
+                sections={[
+                    {
+                        key: 'type',
+                        title: 'Show',
+                        options: LEDGER_TYPES.map((l) => ({ value: l, label: l })),
+                        selected: activeTab,
+                        onSelect: (v) => { setActiveTab(v as typeof activeTab); setPage(1); },
+                    },
+                    {
+                        key: 'date',
+                        title: 'Date range',
+                        options: PRESET_OPTIONS.map((d) => ({ value: d, label: d })),
+                        selected: dateRangePreset,
+                        onSelect: (v) => { setDateRangePreset(v); setPage(1); },
+                    },
+                ]}
+            />
 
             <ScrollView
                 showsVerticalScrollIndicator={false}
@@ -424,30 +452,28 @@ export default function ProfitScreen() {
                             styles.hStatCard,
                             {
                                 backgroundColor: theme.secondaryBg,
-                                borderColor: netProfit >= 0 ? (isDark ? 'rgba(5, 150, 105, 0.3)' : '#bbf7d0') : (isDark ? 'rgba(225, 29, 72, 0.3)' : '#fecdd3'),
+                                borderColor: theme.border,
                             }
                         ]}>
                             <View style={styles.hStatCardTop}>
                                 <View style={[
-                                    styles.hStatIconWrap,
-                                    { backgroundColor: netProfit >= 0 ? (isDark ? 'rgba(5, 150, 105, 0.18)' : '#ecfdf5') : (isDark ? 'rgba(225, 29, 72, 0.18)' : '#ffe4e6') }
+                                    styles.hStatIconWrap, { backgroundColor: theme.inputBg }
                                 ]}>
                                     {netProfit >= 0 ? (
-                                        <TrendingUp size={13} color="#059669" />
+                                        <TrendingUp size={13} color={theme.textSecondary} />
                                     ) : (
-                                        <TrendingDown size={13} color="#e11d48" />
+                                        <TrendingDown size={13} color={theme.textSecondary} />
                                     )}
                                 </View>
                                 <View style={[
-                                    styles.hBadge,
-                                    { backgroundColor: netProfit >= 0 ? (isDark ? 'rgba(5, 150, 105, 0.15)' : '#dcfce7') : (isDark ? 'rgba(225, 29, 72, 0.15)' : '#ffe4e6') }
+                                    styles.hBadge, { backgroundColor: theme.inputBg }
                                 ]}>
-                                    <Text style={[styles.hBadgeText, { color: netProfit >= 0 ? '#059669' : '#e11d48' }]}>
+                                    <Text style={[styles.hBadgeText, { color: theme.textSecondary }]}>
                                         {netProfit >= 0 ? 'Profit' : 'Loss'}
                                     </Text>
                                 </View>
                             </View>
-                            <Text style={[styles.hStatValue, { color: netProfit >= 0 ? '#059669' : '#e11d48' }]} numberOfLines={1}>
+                            <Text style={[styles.hStatValue, { color: netProfit >= 0 ? theme.textPrimary : '#e11d48' }]} numberOfLines={1}>
                                 {formatCurrency(netProfit)}
                             </Text>
                             <Text style={[styles.hStatLabel, { color: theme.textSecondary }]}>NET PROFIT</Text>
@@ -458,18 +484,18 @@ export default function ProfitScreen() {
                             styles.hStatCard,
                             {
                                 backgroundColor: theme.secondaryBg,
-                                borderColor: isDark ? 'rgba(5, 150, 105, 0.3)' : '#bbf7d0',
+                                borderColor: theme.border,
                             }
                         ]}>
                             <View style={styles.hStatCardTop}>
-                                <View style={[styles.hStatIconWrap, { backgroundColor: isDark ? 'rgba(5, 150, 105, 0.18)' : '#ecfdf5' }]}>
-                                    <ArrowUpRight size={13} color="#059669" />
+                                <View style={[styles.hStatIconWrap, { backgroundColor: theme.inputBg }]}>
+                                    <ArrowUpRight size={13} color={theme.textSecondary} />
                                 </View>
-                                <View style={[styles.hBadge, { backgroundColor: isDark ? 'rgba(5, 150, 105, 0.15)' : '#dcfce7' }]}>
-                                    <Text style={[styles.hBadgeText, { color: '#059669' }]}>Inflows</Text>
+                                <View style={[styles.hBadge, { backgroundColor: theme.inputBg }]}>
+                                    <Text style={[styles.hBadgeText, { color: theme.textSecondary }]}>Inflows</Text>
                                 </View>
                             </View>
-                            <Text style={[styles.hStatValue, { color: '#059669' }]} numberOfLines={1}>
+                            <Text style={[styles.hStatValue, { color: theme.textPrimary }]} numberOfLines={1}>
                                 {formatCurrency(totalRevenue)}
                             </Text>
                             <Text style={[styles.hStatLabel, { color: theme.textSecondary }]}>TOTAL REVENUE</Text>
@@ -480,18 +506,18 @@ export default function ProfitScreen() {
                             styles.hStatCard,
                             {
                                 backgroundColor: theme.secondaryBg,
-                                borderColor: isDark ? 'rgba(225, 29, 72, 0.3)' : '#fecdd3',
+                                borderColor: theme.border,
                             }
                         ]}>
                             <View style={styles.hStatCardTop}>
-                                <View style={[styles.hStatIconWrap, { backgroundColor: isDark ? 'rgba(225, 29, 72, 0.18)' : '#ffe4e6' }]}>
-                                    <ArrowDownLeft size={13} color="#e11d48" />
+                                <View style={[styles.hStatIconWrap, { backgroundColor: theme.inputBg }]}>
+                                    <ArrowDownLeft size={13} color={theme.textSecondary} />
                                 </View>
-                                <View style={[styles.hBadge, { backgroundColor: isDark ? 'rgba(225, 29, 72, 0.15)' : '#ffe4e6' }]}>
-                                    <Text style={[styles.hBadgeText, { color: '#e11d48' }]}>Costs</Text>
+                                <View style={[styles.hBadge, { backgroundColor: theme.inputBg }]}>
+                                    <Text style={[styles.hBadgeText, { color: theme.textSecondary }]}>Costs</Text>
                                 </View>
                             </View>
-                            <Text style={[styles.hStatValue, { color: '#e11d48' }]} numberOfLines={1}>
+                            <Text style={[styles.hStatValue, { color: theme.textPrimary }]} numberOfLines={1}>
                                 {formatCurrency(totalExpenses)}
                             </Text>
                             <Text style={[styles.hStatLabel, { color: theme.textSecondary }]}>TOTAL EXPENSES</Text>
@@ -502,18 +528,18 @@ export default function ProfitScreen() {
                             styles.hStatCard,
                             {
                                 backgroundColor: theme.secondaryBg,
-                                borderColor: isDark ? 'rgba(99, 102, 241, 0.3)' : '#c7d2fe',
+                                borderColor: theme.border,
                             }
                         ]}>
                             <View style={styles.hStatCardTop}>
-                                <View style={[styles.hStatIconWrap, { backgroundColor: isDark ? 'rgba(99, 102, 241, 0.18)' : '#e0e7ff' }]}>
-                                    <PieChart size={13} color="#6366f1" />
+                                <View style={[styles.hStatIconWrap, { backgroundColor: theme.inputBg }]}>
+                                    <PieChart size={13} color={theme.textSecondary} />
                                 </View>
-                                <View style={[styles.hBadge, { backgroundColor: isDark ? 'rgba(99, 102, 241, 0.15)' : '#e0e7ff' }]}>
-                                    <Text style={[styles.hBadgeText, { color: '#6366f1' }]}>Ratio</Text>
+                                <View style={[styles.hBadge, { backgroundColor: theme.inputBg }]}>
+                                    <Text style={[styles.hBadgeText, { color: theme.textSecondary }]}>Ratio</Text>
                                 </View>
                             </View>
-                            <Text style={[styles.hStatValue, { color: '#6366f1' }]} numberOfLines={1}>
+                            <Text style={[styles.hStatValue, { color: theme.textPrimary }]} numberOfLines={1}>
                                 {profitMargin}%
                             </Text>
                             <Text style={[styles.hStatLabel, { color: theme.textSecondary }]}>PROFIT MARGIN</Text>
@@ -524,281 +550,23 @@ export default function ProfitScreen() {
                             styles.hStatCard,
                             {
                                 backgroundColor: theme.secondaryBg,
-                                borderColor: isDark ? 'rgba(245, 158, 11, 0.3)' : '#fde68a',
+                                borderColor: theme.border,
                             }
                         ]}>
                             <View style={styles.hStatCardTop}>
-                                <View style={[styles.hStatIconWrap, { backgroundColor: isDark ? 'rgba(245, 158, 11, 0.18)' : '#fef3c7' }]}>
-                                    <Coins size={13} color="#f59e0b" />
+                                <View style={[styles.hStatIconWrap, { backgroundColor: theme.inputBg }]}>
+                                    <Coins size={13} color={theme.textSecondary} />
                                 </View>
-                                <View style={[styles.hBadge, { backgroundColor: isDark ? 'rgba(245, 158, 11, 0.15)' : '#fef3c7' }]}>
-                                    <Text style={[styles.hBadgeText, { color: '#f59e0b' }]}>Cost</Text>
+                                <View style={[styles.hBadge, { backgroundColor: theme.inputBg }]}>
+                                    <Text style={[styles.hBadgeText, { color: theme.textSecondary }]}>Cost</Text>
                                 </View>
                             </View>
-                            <Text style={[styles.hStatValue, { color: '#f59e0b' }]} numberOfLines={1}>
+                            <Text style={[styles.hStatValue, { color: theme.textPrimary }]} numberOfLines={1}>
                                 {expenseRatio}%
                             </Text>
                             <Text style={[styles.hStatLabel, { color: theme.textSecondary }]}>EXPENSE RATIO</Text>
                         </View>
                     </ScrollView>
-                </View>
-
-                {/* 2. SEARCH BAR ROW WITH REFRESH BUTTON */}
-                <View style={styles.searchSection}>
-                    <View style={styles.searchRow}>
-                        <View style={[styles.searchBox, { backgroundColor: theme.inputBg, borderColor: theme.border }]}>
-                            <Search size={16} color={theme.textSecondary} />
-                            <TextInput
-                                style={[styles.searchInput, { color: theme.textPrimary }]}
-                                placeholder="Search ledger entries, category..."
-                                placeholderTextColor={theme.textMuted}
-                                value={searchInput}
-                                onChangeText={setSearchInput}
-                                onSubmitEditing={handleSearchSubmit}
-                                returnKeyType="search"
-                            />
-                            {searchInput ? (
-                                <TouchableOpacity
-                                    onPress={() => { setSearchInput(''); setSearchQuery(''); setPage(1); }}
-                                    hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
-                                >
-                                    <X size={16} color={theme.textSecondary} />
-                                </TouchableOpacity>
-                            ) : null}
-                        </View>
-
-                        {/* Quick Sync Button */}
-                        <TouchableOpacity
-                            onPress={() => refetch()}
-                            style={[styles.addBtn, { backgroundColor: theme.brand }]}
-                            accessibilityLabel="Refresh Data"
-                            activeOpacity={0.85}
-                        >
-                            <RotateCcw size={18} color="#ffffff" />
-                        </TouchableOpacity>
-                    </View>
-                </View>
-
-                {/* 3. FILTERS TOOLBAR ROW (FILTER ICON + CALENDAR ICON + EXPORT BUTTON) */}
-                <View style={styles.filterSection}>
-                    <View style={styles.filterBarRow}>
-                        {/* Filter Button (Ledger Tab: All / Revenues / Expenses) */}
-                        <TouchableOpacity
-                            onPress={() => {
-                                setFilterDropdownOpen(!isFilterDropdownOpen);
-                                setPresetDropdownOpen(false);
-                                setExportDropdownOpen(false);
-                            }}
-                            activeOpacity={0.8}
-                            style={[
-                                styles.toolbarBtn,
-                                {
-                                    backgroundColor: theme.secondaryBg,
-                                    borderColor: activeTab !== 'All' ? theme.brand : theme.border,
-                                },
-                                activeTab !== 'All' && {
-                                    backgroundColor: isDark ? 'rgba(37, 99, 235, 0.12)' : '#eff6ff',
-                                }
-                            ]}
-                        >
-                            <Filter size={14} color={activeTab !== 'All' ? theme.brand : theme.textSecondary} />
-                            <Text
-                                style={[
-                                    styles.toolbarBtnText,
-                                    { color: activeTab !== 'All' ? theme.brand : theme.textPrimary }
-                                ]}
-                                numberOfLines={1}
-                            >
-                                {activeTab === 'All' ? 'Filters' : activeTab}
-                            </Text>
-                            {activeTab !== 'All' && (
-                                <View style={[styles.activeIndicatorDot, { backgroundColor: theme.brand }]} />
-                            )}
-                            <ChevronDown size={13} color={activeTab !== 'All' ? theme.brand : theme.textSecondary} />
-                        </TouchableOpacity>
-
-                        {/* Calendar Button (Date Range Presets) */}
-                        <TouchableOpacity
-                            onPress={() => {
-                                setPresetDropdownOpen(!isPresetDropdownOpen);
-                                setFilterDropdownOpen(false);
-                                setExportDropdownOpen(false);
-                            }}
-                            activeOpacity={0.8}
-                            style={[
-                                styles.toolbarBtn,
-                                {
-                                    backgroundColor: theme.secondaryBg,
-                                    borderColor: dateRangePreset !== 'Last 90 days' ? '#059669' : theme.border,
-                                },
-                                dateRangePreset !== 'Last 90 days' && {
-                                    backgroundColor: isDark ? 'rgba(5, 150, 105, 0.12)' : '#f0fdf4',
-                                }
-                            ]}
-                        >
-                            <Calendar size={14} color={dateRangePreset !== 'Last 90 days' ? '#059669' : theme.textSecondary} />
-                            <Text
-                                style={[
-                                    styles.toolbarBtnText,
-                                    { color: dateRangePreset !== 'Last 90 days' ? '#059669' : theme.textPrimary }
-                                ]}
-                                numberOfLines={1}
-                            >
-                                {dateRangePreset}
-                            </Text>
-                            <ChevronDown size={13} color={dateRangePreset !== 'Last 90 days' ? '#059669' : theme.textSecondary} />
-                        </TouchableOpacity>
-
-                        {/* Export Button (Excel / CSV) */}
-                        <TouchableOpacity
-                            onPress={() => {
-                                setExportDropdownOpen(!isExportDropdownOpen);
-                                setFilterDropdownOpen(false);
-                                setPresetDropdownOpen(false);
-                            }}
-                            activeOpacity={0.8}
-                            style={[
-                                styles.toolbarBtn,
-                                {
-                                    backgroundColor: theme.secondaryBg,
-                                    borderColor: theme.border,
-                                }
-                            ]}
-                        >
-                            <Download size={14} color={theme.textSecondary} />
-                            <Text style={[styles.toolbarBtnText, { color: theme.textPrimary }]}>Export</Text>
-                            <ChevronDown size={13} color={theme.textSecondary} />
-                        </TouchableOpacity>
-
-                        {/* Reset Button (Visible when filters are active) */}
-                        {isAnyFilterActive && (
-                            <TouchableOpacity
-                                onPress={resetFilters}
-                                activeOpacity={0.8}
-                                style={[styles.resetPillBtn, { backgroundColor: theme.secondaryBg, borderColor: '#fca5a5' }]}
-                                accessibilityLabel="Reset filters"
-                            >
-                                <RotateCcw size={13} color="#ef4444" />
-                            </TouchableOpacity>
-                        )}
-                    </View>
-
-                    {/* SUB DROPDOWN 1: LEDGER TYPE SELECTOR */}
-                    {isFilterDropdownOpen && (
-                        <View style={[styles.subDropdownCard, { backgroundColor: theme.secondaryBg, borderColor: theme.border }]}>
-                            <View style={styles.subDropdownHeader}>
-                                <Text style={[styles.subDropdownTitle, { color: theme.textPrimary }]}>Filter Ledger Entries</Text>
-                                <TouchableOpacity onPress={() => setFilterDropdownOpen(false)}>
-                                    <X size={15} color={theme.textSecondary} />
-                                </TouchableOpacity>
-                            </View>
-
-                            <ScrollView style={{ maxHeight: 180 }} showsVerticalScrollIndicator={false}>
-                                {LEDGER_TYPES.map(tab => {
-                                    const isSelected = activeTab === tab;
-                                    return (
-                                        <TouchableOpacity
-                                            key={tab}
-                                            onPress={() => {
-                                                setActiveTab(tab);
-                                                setPage(1);
-                                                setFilterDropdownOpen(false);
-                                            }}
-                                            style={[
-                                                styles.subDropdownItem,
-                                                isSelected && { backgroundColor: isDark ? 'rgba(255,255,255,0.06)' : '#f1f5f9' }
-                                            ]}
-                                        >
-                                            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
-                                                <View style={[styles.subDot, { backgroundColor: tab === 'Revenues' ? '#059669' : tab === 'Expenses' ? '#ef4444' : theme.brand }]} />
-                                                <Text style={[styles.subDropdownText, { color: theme.textPrimary, fontWeight: isSelected ? '700' : '500' }]}>
-                                                    {tab === 'All' ? 'All Transactions (Revenue & Expenses)' : tab}
-                                                </Text>
-                                            </View>
-                                            {isSelected && <Check size={14} color={theme.brand} />}
-                                        </TouchableOpacity>
-                                    );
-                                })}
-                            </ScrollView>
-                        </View>
-                    )}
-
-                    {/* SUB DROPDOWN 2: DATE RANGE SELECTOR */}
-                    {isPresetDropdownOpen && (
-                        <View style={[styles.subDropdownCard, { backgroundColor: theme.secondaryBg, borderColor: theme.border }]}>
-                            <View style={styles.subDropdownHeader}>
-                                <Text style={[styles.subDropdownTitle, { color: theme.textPrimary }]}>Select Date Preset</Text>
-                                <TouchableOpacity onPress={() => setPresetDropdownOpen(false)}>
-                                    <X size={15} color={theme.textSecondary} />
-                                </TouchableOpacity>
-                            </View>
-
-                            <ScrollView style={{ maxHeight: 200 }} showsVerticalScrollIndicator={false}>
-                                {PRESET_OPTIONS.map(preset => {
-                                    const isSelected = dateRangePreset === preset;
-                                    return (
-                                        <TouchableOpacity
-                                            key={preset}
-                                            onPress={() => {
-                                                setDateRangePreset(preset);
-                                                setPage(1);
-                                                setPresetDropdownOpen(false);
-                                            }}
-                                            style={[
-                                                styles.subDropdownItem,
-                                                isSelected && { backgroundColor: isDark ? 'rgba(5, 150, 105, 0.1)' : '#f0fdf4' }
-                                            ]}
-                                        >
-                                            <Text style={[styles.subDropdownText, { color: isSelected ? '#059669' : theme.textPrimary, fontWeight: isSelected ? '700' : '500' }]}>
-                                                {preset}
-                                            </Text>
-                                            {isSelected && <Check size={14} color="#059669" />}
-                                        </TouchableOpacity>
-                                    );
-                                })}
-                            </ScrollView>
-                        </View>
-                    )}
-
-                    {/* SUB DROPDOWN 3: EXPORT BUTTON (EXCEL / CSV) */}
-                    {isExportDropdownOpen && (
-                        <View style={[styles.subDropdownCard, { backgroundColor: theme.secondaryBg, borderColor: theme.border }]}>
-                            <View style={styles.subDropdownHeader}>
-                                <Text style={[styles.subDropdownTitle, { color: theme.textPrimary }]}>Export Profit Ledger</Text>
-                                <TouchableOpacity onPress={() => setExportDropdownOpen(false)}>
-                                    <X size={15} color={theme.textSecondary} />
-                                </TouchableOpacity>
-                            </View>
-
-                            <TouchableOpacity
-                                onPress={handleExportExcel}
-                                activeOpacity={0.8}
-                                style={[styles.exportOptionRow, { backgroundColor: isDark ? 'rgba(5, 150, 105, 0.12)' : '#f0fdf4', borderColor: isDark ? 'rgba(5, 150, 105, 0.3)' : '#bbf7d0' }]}
-                            >
-                                <View style={[styles.exportOptionIcon, { backgroundColor: '#059669' }]}>
-                                    <FileSpreadsheet size={15} color="#ffffff" />
-                                </View>
-                                <View style={{ flex: 1 }}>
-                                    <Text style={[styles.exportOptionTitle, { color: '#059669' }]}>Excel (.xlsx)</Text>
-                                    <Text style={[styles.exportOptionSub, { color: theme.textSecondary }]}>Complete profit & loss ledger report</Text>
-                                </View>
-                            </TouchableOpacity>
-
-                            <TouchableOpacity
-                                onPress={handleExportCSV}
-                                activeOpacity={0.8}
-                                style={[styles.exportOptionRow, { backgroundColor: isDark ? 'rgba(255, 255, 255, 0.04)' : '#f8fafc', borderColor: theme.border }]}
-                            >
-                                <View style={[styles.exportOptionIcon, { backgroundColor: '#475569' }]}>
-                                    <FileText size={15} color="#ffffff" />
-                                </View>
-                                <View style={{ flex: 1 }}>
-                                    <Text style={[styles.exportOptionTitle, { color: theme.textPrimary }]}>CSV (.csv)</Text>
-                                    <Text style={[styles.exportOptionSub, { color: theme.textSecondary }]}>Standard comma-separated format</Text>
-                                </View>
-                            </TouchableOpacity>
-                        </View>
-                    )}
                 </View>
 
                 {/* 4. MONTHLY REVENUE VS EXPENSES COMPARISON CHART */}

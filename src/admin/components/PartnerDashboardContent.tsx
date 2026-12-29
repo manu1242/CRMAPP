@@ -390,6 +390,9 @@ function CommissionTrendChart({ data, width, height, subTextColor }: LineChartPr
 
 import { usePartnerPlanEligibility } from '../hooks/usePartnerPlanEligibility';
 import PartnerPlanUpgradeCard from './PartnerPlanUpgradeCard';
+import { useQuery } from '@tanstack/react-query';
+import { subscriptionService } from '../services/subscriptionService';
+import { PLAN_PURCHASES_ENABLED } from '../../config/billing';
 
 export default function PartnerDashboardContent() {
   const { width: SCREEN_WIDTH, isSmallPhone } = useResponsive();
@@ -400,6 +403,14 @@ export default function PartnerDashboardContent() {
   const user = useAuthStore((s) => s.user);
   const isImpersonating = useAuthStore((s) => s.isImpersonating);
   const { isEligible: hasPartnerPlanEligibility, isLoading: eligibilityLoading } = usePartnerPlanEligibility();
+  // Trial banner only when the partner's own plan really is a trial (was shown to every partner)
+  const { data: partnerPlan } = useQuery({
+    queryKey: ['partnerPlan', user?.userId, user?.tenantId],
+    queryFn: () => subscriptionService.getPartnerPlan().then((r) => r.data),
+    enabled: !!user && (user?.role || '').toLowerCase() === 'partner',
+    staleTime: 60 * 1000,
+  });
+  const onTrial = !!partnerPlan?.currentSubscription?.isTrial;
 
   const [data, setData] = useState<PartnerDashboardData | null>(null);
   const [loading, setLoading] = useState(true);
@@ -548,25 +559,31 @@ export default function PartnerDashboardContent() {
       </View>
 
       <View style={{ paddingHorizontal: 16, gap: 16, marginTop: 16 }}>
+        {onTrial && (
         <View style={styles.trialBanner}>
           <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, flex: 1 }}>
             <Crown size={18} color="#fff" />
             <View>
               <Text style={styles.trialTitle}>Free Trial Active</Text>
               <Text style={styles.trialSub}>
-                Upgrade your plan to unlock all features
+                {partnerPlan?.currentSubscription
+                  ? `${partnerPlan.currentSubscription.daysRemaining} days left`
+                  : 'Trial plan'}
               </Text>
             </View>
           </View>
+          {PLAN_PURCHASES_ENABLED && (
           <TouchableOpacity
             style={styles.upgradeBtn}
-            onPress={() => router.push('/admin/subscriptions/crmplans' as any)}
+            onPress={() => router.push('/admin/subscriptions/partner/myplan' as any)}
             activeOpacity={0.8}
           >
             <Zap size={12} color="#f59e0b" />
             <Text style={styles.upgradeBtnText}>Upgrade</Text>
           </TouchableOpacity>
+          )}
         </View>
+        )}
 
         <View style={styles.statsGrid}>
           {statCards.map((card, i) => (

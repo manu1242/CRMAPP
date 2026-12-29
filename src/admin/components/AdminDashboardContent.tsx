@@ -68,7 +68,7 @@ import DashboardSkeleton from './DashboardSkeleton';
 import { NotificationService } from '../../Services/NotificationService';
 import { NotificationItem } from '../../authorization/models/Notification';
 import { useDashboardScrollHandler } from '../store/useHeaderScrollStore';
-import { resolveNotificationRoute, navigateToNotification } from '../../utils/notificationNavigator';
+import { hasNotificationDestination, navigateToNotification } from '../../utils/notificationNavigator';
 import { useResponsive } from '../../hooks/useResponsive';
 
 // ─── Helpers ──────────────────────────────────────────────────────────────────
@@ -1186,6 +1186,9 @@ export default function AdminDashboardContent() {
                   <Text style={{ fontSize: 10, color: subTextColor, fontWeight: '500' }}>
                     📈 {data.facebookLeads} Facebook Leads
                   </Text>
+                  <Text style={{ fontSize: 10, color: subTextColor, fontWeight: '500', marginTop: 1 }} numberOfLines={2}>
+                    {data.leads99Acres ?? 0} 99acres · {data.magicBricksLeads ?? 0} MagicBricks
+                  </Text>
                 </View>
 
                 <Image
@@ -1747,7 +1750,7 @@ export default function AdminDashboardContent() {
                           {n.createdOnFormatted || n.createdOn}
                         </Text>
                       ) : <View />}
-                      {Boolean(resolveNotificationRoute(n)) && (
+                      {hasNotificationDestination(n) && (
                         <View style={{ flexDirection: 'row', alignItems: 'center', gap: 2 }}>
                           <Text style={{ fontSize: 10, color: '#10b981', fontWeight: '600' }}>View Details</Text>
                           <ChevronRight size={10} color="#10b981" />

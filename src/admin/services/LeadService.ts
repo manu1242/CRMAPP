@@ -1,4 +1,3 @@
-import AsyncStorage from '@react-native-async-storage/async-storage';
 import { apiClient } from '../../api/apiClient';
 import { API_ENDPOINTS } from '../../api/endpoints';
 import {
@@ -11,6 +10,13 @@ import {
   AddLeadPayload,
   LeadItem,
 } from '../models/LeadTypes';
+
+/**
+ * An older server without this address. Any other failure is the real answer: repeating the save on a second
+ * address after a timeout created the follow-up (and its alert) twice.
+ */
+const isMissingEndpoint = (err: any): boolean =>
+  [404, 405].includes(err?.response?.status) && typeof err.response.data?.success !== 'boolean';
 
 export const LeadService = {
   addLead: async (payload: AddLeadPayload): Promise<ApiResponse<LeadItem>> => {
@@ -29,7 +35,8 @@ export const LeadService = {
     return apiClient.get<ApiResponse<LeadListResponseData>>(
       API_ENDPOINTS.LEADS.BASE,
       params,
-      { signal }
+      // ASP.NET reads lists as repeated keys (a=1&a=2), not axios' default a[]=1
+      { signal, paramsSerializer: { indexes: null } }
     );
   },
 
@@ -153,7 +160,8 @@ export const LeadService = {
         API_ENDPOINTS.LEADS.ADD_FOLLOW_UP(id),
         { ...payload, leadId: id }
       );
-    } catch {
+    } catch (err: any) {
+      if (!isMissingEndpoint(err)) throw err;
       return apiClient.post<ApiResponse<any>>(
         API_ENDPOINTS.LEADS.SAVE_FOLLOW_UP,
         { ...payload, leadId: id }
@@ -167,7 +175,8 @@ export const LeadService = {
         API_ENDPOINTS.LEADS.EDIT_FOLLOW_UP(id, followUpId),
         { ...payload, leadId: id, followUpId }
       );
-    } catch {
+    } catch (err: any) {
+      if (!isMissingEndpoint(err)) throw err;
       return apiClient.post<ApiResponse<any>>(
         API_ENDPOINTS.LEADS.SAVE_FOLLOW_UP,
         { ...payload, leadId: id, followUpId }
@@ -257,84 +266,34 @@ export const LeadService = {
   },
 
   // ── Lead Stages ─────────────────────────────────────────────
+  // Same list as the web Leads page: default stages + this company's custom stages
+  // (GET /api/v1/leads/form-options → leadStages).
   getStages: async (): Promise<ApiResponse<string[]>> => {
-    let stagesList: string[] = [];
-
-    // 1. Primary: GET /api/v1/sales-pipeline/stages
-    try {
-      const res: any = await apiClient.get<any>(API_ENDPOINTS.SALES_PIPELINE.STAGES);
-      const list = res?.data?.data || res?.data || res?.stages;
-      if (Array.isArray(list) && list.length > 0) {
-        stagesList = list.map((s: any) => (typeof s === 'string' ? s : s?.name || s?.stage || s?.label)).filter(Boolean);
-      }
-    } catch {
-      // 2. Fallback: GET /api/v1/leads/form-options
-      try {
-        const optRes: any = await apiClient.get<any>(API_ENDPOINTS.LEADS.FORM_OPTIONS);
-        const stagesOpt = optRes?.data?.stages;
-        if (Array.isArray(stagesOpt) && stagesOpt.length > 0) {
-          stagesList = stagesOpt.map((s: any) => s.value || s.label).filter(Boolean);
-        }
-      } catch {
-        // 3. Fallback: legacy GET /leads/stages
-        try {
-          const legacyRes: any = await apiClient.get<any>('/leads/stages');
-          const list = legacyRes?.data?.stages || legacyRes?.stages;
-          if (Array.isArray(list) && list.length > 0) {
-            stagesList = list;
-          }
-        } catch {}
-      }
-    }
-
-    // 4. Retrieve saved custom stages from local storage
-    try {
-      const stored = await AsyncStorage.getItem('@crm_custom_stages');
-      if (stored) {
-        const custom = JSON.parse(stored);
-        if (Array.isArray(custom)) {
-          stagesList = [...stagesList, ...custom];
-        }
-      }
-    } catch {}
-
-    const defaultList = [
-      'New',
-      'Enquiry',
-      'Contacted',
-      'Site Visit Requested',
-      'Site Visit Done',
-      'Office Meeting',
-      'Quotation',
-      'Quotation Sent',
-      'Negotiation',
-      'Booked',
-      'Converted',
-      'Support',
-    ];
-
-    const merged = Array.from(new Set([...defaultList, ...stagesList])).filter(Boolean);
-    return {
-      success: true,
-      message: 'Stages retrieved',
-      data: merged,
-    };
+    const optRes: any = await apiClient.get<any>(API_ENDPOINTS.LEADS.FORM_OPTIONS);
+    const raw = optRes?.data?.leadStages ?? optRes?.data?.LeadStages ?? optRes?.data?.stages ?? [];
+    const list: string[] = (Array.isArray(raw) ? raw : [])
+      .map((s: any) => (typeof s === 'string' ? s : s?.value || s?.label))
+      .filter(Boolean);
+    return { success: true, message: 'Stages retrieved', data: Array.from(new Set(list)) };
   },
 
-  updateLeadStage: async (leadId: number | string, stage: string): Promise<ApiResponse<any>> => {
+  updateLeadStage: async (leadId: number | string, stage: string, stageReason?: string): Promise<ApiResponse<any>> => {
     const numId = Number(leadId);
     // 1. Primary: PUT /api/v1/leads/{id}/stage (API endpoint supporting JWT Bearer)
     try {
       return await apiClient.put<ApiResponse<any>>(
         API_ENDPOINTS.LEADS.UPDATE_STAGE(numId),
-        { newStage: stage, stage }
+        { newStage: stage, stage, stageReason }
       );
     } catch (err1: any) {
+      // A real validation answer (400/403/409) must reach the user, not be hidden by the fallbacks
+      const status = err1?.response?.status;
+      if (status && status !== 404 && status !== 405) throw err1;
       // 2. Fallback: POST /api/v1/sales-pipeline/update-stage
       try {
         return await apiClient.post<ApiResponse<any>>(
           API_ENDPOINTS.SALES_PIPELINE.UPDATE_STAGE,
-          { leadId: numId, newStage: stage }
+          { leadId: numId, newStage: stage, stageReason }
         );
       } catch (err2: any) {
         // 3. Fallback: POST /leads/update-stage
@@ -346,35 +305,9 @@ export const LeadService = {
     }
   },
 
+  /** Web "Create a custom stage for this tenant" — saved on the server, so the web and every user see it. */
   createLeadStage: async (name: string): Promise<ApiResponse<any>> => {
-    const trimmed = name.trim();
-
-    // 1. Persist custom stage locally in AsyncStorage so it remains available across sessions
-    try {
-      const stored = await AsyncStorage.getItem('@crm_custom_stages');
-      const list: string[] = stored ? JSON.parse(stored) : [];
-      if (!list.includes(trimmed)) {
-        list.push(trimmed);
-        await AsyncStorage.setItem('@crm_custom_stages', JSON.stringify(list));
-      }
-    } catch (storageErr) {
-      console.warn('Could not store custom stage in AsyncStorage:', storageErr);
-    }
-
-    // 2. Try POST /leads/create-stage on the server
-    try {
-      const res = await apiClient.post<ApiResponse<any>>(API_ENDPOINTS.LEADS.CREATE_STAGE, {
-        name: trimmed,
-      });
-      return res;
-    } catch {
-      // Custom stage is already preserved locally and will be persisted on the lead in DB
-      return {
-        success: true,
-        message: 'Custom stage created',
-        data: { stage: trimmed },
-      };
-    }
+    return apiClient.post<ApiResponse<any>>(API_ENDPOINTS.LEAD_ACTIONS.CREATE_STAGE, { name: name.trim() });
   },
 
   // ── General Lead Management ─────────────────────────────────
@@ -402,7 +335,7 @@ export const LeadService = {
   // Leads/AssignEmployees permission. There are deliberately NO fallbacks to other user lists:
   // they are scoped differently and showed agents the Web does not offer.
   getAssignableAgents: async (): Promise<
-    ApiResponse<Array<{ userId: number; username: string; role?: string; email?: string; phone?: string; leadCount?: number }>> & {
+    ApiResponse<{ userId: number; username: string; role?: string; email?: string; phone?: string; leadCount?: number }[]> & {
       canAssign?: boolean;
     }
   > => {
@@ -432,6 +365,20 @@ export const LeadService = {
       canAssign: canAssign !== false,
       message: canAssign === false ? 'You do not have permission to assign leads.' : 'Assignable employees loaded',
     };
+  },
+
+  /**
+   * Team members on approved leave today who can't be given leads (only when the company's setting excludes them).
+   * Empty when the server is older or the list can't be loaded: the server checks again on assign.
+   */
+  getOnLeaveUserIds: async (): Promise<Set<number>> => {
+    try {
+      const res = await apiClient.get<any>(API_ENDPOINTS.LEADS.INDEX_OPTIONS);
+      const executives: any[] = res?.data?.executives ?? [];
+      return new Set(executives.filter((e) => e?.isOnApprovedLeave).map((e) => Number(e.userId)));
+    } catch {
+      return new Set();
+    }
   },
 
   // ── Lead Assignment ─────────────────────────────────────────

@@ -30,6 +30,15 @@ export interface MyPermissionsData {
   roleChanged?: boolean;
   /** false when the web deactivated this account */
   isActive?: boolean;
+  /**
+   * Web sidebar visibility, computed on the server with the web's own canViewPage(controller, action)
+   * checks (Views/Shared/_Layout.cshtml): "Controller/Action" → shown on web?
+   */
+  menuAccess?: Record<string, boolean>;
+  /** Modules where this role has every permission (web Role Management "Full access") */
+  fullAccessModules?: string[];
+  /** Web sidebar "Activity Monitor" link (absent on older servers) */
+  canViewActivityMonitor?: boolean;
 }
 
 export interface MyPermissionsResponse {

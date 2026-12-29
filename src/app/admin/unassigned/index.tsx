@@ -1,4 +1,4 @@
-import React, { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { memo, useCallback, useEffect, useMemo, useState } from 'react';
 import {
   View,
   Text,
@@ -34,9 +34,12 @@ import {
   CheckCheck,
   Inbox,
   Filter,
-  ChevronDown,
   Check,
+  Trophy,
+  RefreshCw,
 } from 'lucide-react-native';
+import ScreenHeader from '../../../admin/components/ScreenHeader';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useTheme } from '../../../contexts/ThemeContext';
 import { getAdminTheme, AdminThemeTokens } from '../../../theme/adminTheme';
 import { useBottomNavSpacing } from '../../../hooks/useBottomNavSpacing';
@@ -47,6 +50,10 @@ import {
   useDeleteUnassignedMutation,
 } from '../../../admin/hooks/useUnassignedLeads';
 import { UnassignedLeadItem, UnassignedSourceFilter } from '../../../admin/models/UnassignedLeadTypes';
+import { usePermissions } from '../../../authorization/hooks/usePermission';
+import { useAuthStore } from '../../../auth/store/authStore';
+import { LeadActionsService, errorMessage } from '../../../admin/services/LeadActionsService';
+import { ConfirmSheet, ResultSheet } from '../../../admin/components/LeadListSheets';
 
 const FB_COLOR = '#4267B2';
 const DANGER = '#ef4444';
@@ -88,9 +95,12 @@ type CardProps = {
   onOpen: (id: number) => void;
   onAssign: (id: number) => void;
   onDelete: (lead: UnassignedLeadItem) => void;
+  /** Web parity: Assign needs the "Unassigned Leads" Edit permission, Delete the Delete permission */
+  canAssign: boolean;
+  canDelete: boolean;
 };
 
-const LeadCard = memo(function LeadCard({ lead, selected, t, onToggle, onOpen, onAssign, onDelete }: CardProps) {
+const LeadCard = memo(function LeadCard({ lead, selected, t, onToggle, onOpen, onAssign, onDelete, canAssign, canDelete }: CardProps) {
   const { date, time } = formatDate(lead.createdDate);
   const isFb = !!lead.isFacebook;
 
@@ -194,6 +204,7 @@ const LeadCard = memo(function LeadCard({ lead, selected, t, onToggle, onOpen, o
         </View>
 
         <View style={[styles.rowCenter, { gap: 8 }]}>
+          {canDelete && (
           <TouchableOpacity
             onPress={() => onDelete(lead)}
             style={[styles.iconBtn, { backgroundColor: `${DANGER}15` }]}
@@ -201,6 +212,8 @@ const LeadCard = memo(function LeadCard({ lead, selected, t, onToggle, onOpen, o
           >
             <Trash2 size={14} color={DANGER} />
           </TouchableOpacity>
+          )}
+          {canAssign && (
           <TouchableOpacity
             onPress={() => onAssign(lead.leadId)}
             style={[styles.assignBtn, { backgroundColor: t.badgeBg }]}
@@ -208,6 +221,7 @@ const LeadCard = memo(function LeadCard({ lead, selected, t, onToggle, onOpen, o
             <UserPlus size={12} color={t.brand} />
             <Text style={[styles.assignBtnText, { color: t.badgeText }]}>Assign</Text>
           </TouchableOpacity>
+          )}
         </View>
       </View>
     </View>
@@ -218,6 +232,11 @@ const LeadCard = memo(function LeadCard({ lead, selected, t, onToggle, onOpen, o
 
 export default function UnassignedLeadsScreen() {
   const { isDark } = useTheme();
+  // Web parity: Agents/Sales only view; Admin, Partner and custom roles assign/delete with the
+  // "Unassigned Leads" Edit/Delete permission from the web's Role Management.
+  const { canEdit, canDelete, isAgent } = usePermissions();
+  const canAssignLeads = !isAgent && canEdit('WebhookLeads');
+  const canDeleteLeads = !isAgent && canDelete('WebhookLeads');
   const router = useRouter();
   const t = getAdminTheme(isDark);
   const { bottomSpacing } = useBottomNavSpacing();
@@ -226,15 +245,10 @@ export default function UnassignedLeadsScreen() {
   const [searchInput, setSearchInput] = useState('');
   const [search, setSearch] = useState('');
   const [source, setSource] = useState<UnassignedSourceFilter>('');
-  const [filterMenuPos, setFilterMenuPos] = useState<{ top: number; left: number } | null>(null);
-  const filterBtnRef = useRef<View>(null);
+  // Source filter: opened from the header filter icon as a bottom sheet
+  const [filterOpen, setFilterOpen] = useState(false);
   const currentSourceLabel = SOURCE_FILTERS.find((f) => f.value === source)?.label ?? 'All';
-
-  const openFilterMenu = () => {
-    filterBtnRef.current?.measureInWindow((x, y, _w, h) => {
-      setFilterMenuPos({ top: y + h + 6, left: x });
-    });
-  };
+  const openFilterMenu = () => setFilterOpen(true);
 
   useEffect(() => {
     const id = setTimeout(() => setSearch(searchInput.trim()), 400);
@@ -268,6 +282,69 @@ export default function UnassignedLeadsScreen() {
 
   const assignMutation = useAssignUnassignedMutation();
   const deleteMutation = useDeleteUnassignedMutation();
+
+  // ── Web: "Assign by Location" / "Assign by Performance" and "Refresh Integrations" ──
+  const queryClient = useQueryClient();
+  const user = useAuthStore((st) => st.user);
+  const metaQuery = useQuery({
+    queryKey: ['leadPageMeta', user?.tenantId ?? 0, user?.userId ?? 0],
+    queryFn: () => LeadActionsService.getMeta(),
+    staleTime: 5 * 60 * 1000,
+  });
+  const canAutoAssign = !!metaQuery.data?.canAutoAssign && !isAgent;
+  const canSync = !!metaQuery.data?.canSyncIntegrations;
+  const [autoMode, setAutoMode] = useState<'location' | 'performance' | null>(null);
+  const [autoRunning, setAutoRunning] = useState(false);
+  const [syncing, setSyncing] = useState(false);
+  const [autoResult, setAutoResult] = useState<{ title: string; message: string; groups: { heading: string; lines: string[]; tone?: 'ok' | 'warn' }[] } | null>(null);
+
+  const refreshAll = () => {
+    queryClient.invalidateQueries({ queryKey: ['unassignedLeads'] });
+    queryClient.invalidateQueries({ queryKey: ['leads'] });
+  };
+
+  const runAutoAssign = async () => {
+    if (!autoMode) return;
+    setAutoRunning(true);
+    try {
+      const res = await LeadActionsService.autoAssign(autoMode);
+      const byAgent = new Map<string, string[]>();
+      (res.assignments || []).forEach((a) => {
+        const list = byAgent.get(a.agentName || 'Executive') || [];
+        list.push(a.leadName || 'Lead');
+        byAgent.set(a.agentName || 'Executive', list);
+      });
+      setAutoMode(null);
+      setAutoResult({
+        title: autoMode === 'location' ? 'Assigned by location' : 'Assigned by performance',
+        message: res.message,
+        groups: [
+          ...Array.from(byAgent.entries()).map(([agent, lines]) => ({ heading: agent, lines, tone: 'ok' as const })),
+          { heading: 'Not assigned (no usable location)', lines: res.skippedLeads || [], tone: 'warn' as const },
+          { heading: 'Executives without a profile location', lines: res.executivesWithoutLocationNames || [], tone: 'warn' as const },
+        ],
+      });
+      setSelectedIds(new Set());
+      refreshAll();
+    } catch (err) {
+      Toast.show({ type: 'error', text1: 'Automatic assignment failed', text2: getErrorMessage(err, 'Please try again.') });
+    } finally {
+      setAutoRunning(false);
+    }
+  };
+
+  const syncIntegrations = async () => {
+    setSyncing(true);
+    try {
+      const res = await LeadActionsService.syncIntegrations();
+      Toast.show({ type: 'success', text1: 'Integrations refreshed', text2: res?.message });
+      refreshAll();
+    } catch (err) {
+      Toast.show({ type: 'error', text1: 'Couldn’t refresh integrations', text2: errorMessage(err, 'Please try again.') });
+    } finally {
+      setSyncing(false);
+    }
+  };
 
   const leads = useMemo(() => data?.pages.flatMap((p) => p?.data?.items ?? []) ?? [], [data]);
   const firstPage = data?.pages[0]?.data;
@@ -363,6 +440,8 @@ export default function UnassignedLeadsScreen() {
   const renderItem = useCallback(
     ({ item }: { item: UnassignedLeadItem }) => (
       <LeadCard
+        canAssign={canAssignLeads}
+        canDelete={canDeleteLeads}
         lead={item}
         selected={selectedIds.has(item.leadId)}
         t={t}
@@ -372,7 +451,7 @@ export default function UnassignedLeadsScreen() {
         onDelete={setDeleteTarget}
       />
     ),
-    [selectedIds, t, toggleSelect, openLead, openAssign]
+    [selectedIds, t, toggleSelect, openLead, openAssign, canAssignLeads, canDeleteLeads]
   );
 
   const statItems = [
@@ -398,6 +477,45 @@ export default function UnassignedLeadsScreen() {
           </View>
         ))}
       </View>
+
+      {/* Automatic assignment (web: Assign by Location / Assign by Performance) */}
+      {(canAutoAssign && (stats?.totalUnassigned ?? 0) > 0) || canSync ? (
+        <View style={[styles.autoCard, { backgroundColor: t.cardBg, borderColor: t.border }]}>
+          <View style={[styles.rowBetween, { marginBottom: canAutoAssign && (stats?.totalUnassigned ?? 0) > 0 ? 10 : 0 }]}>
+            <Text style={{ fontSize: 13.5, fontWeight: '700', color: t.textPrimary }}>
+              {canAutoAssign && (stats?.totalUnassigned ?? 0) > 0 ? 'Auto-assign all unassigned leads' : 'New leads from integrations'}
+            </Text>
+            {canSync && (
+              <TouchableOpacity
+                onPress={syncIntegrations}
+                disabled={syncing}
+                style={[styles.rowCenter, { gap: 5 }]}
+                accessibilityLabel="Refresh integrations"
+              >
+                {syncing ? <ActivityIndicator size="small" color={t.brand} /> : <RefreshCw size={14} color={t.brand} />}
+                <Text style={{ fontSize: 12, fontWeight: '700', color: t.brand }}>{syncing ? 'Refreshing…' : 'Refresh'}</Text>
+              </TouchableOpacity>
+            )}
+          </View>
+          {canAutoAssign && (stats?.totalUnassigned ?? 0) > 0 && (
+            <>
+              <View style={{ flexDirection: 'row', gap: 8 }}>
+                <TouchableOpacity onPress={() => setAutoMode('location')} style={[styles.autoBtn, { borderColor: t.brand }]}>
+                  <MapPin size={15} color={t.brand} />
+                  <Text style={[styles.autoBtnText, { color: t.brand }]}>By location</Text>
+                </TouchableOpacity>
+                <TouchableOpacity onPress={() => setAutoMode('performance')} style={[styles.autoBtn, { borderColor: '#d97706' }]}>
+                  <Trophy size={15} color="#d97706" />
+                  <Text style={[styles.autoBtnText, { color: '#d97706' }]}>By performance</Text>
+                </TouchableOpacity>
+              </View>
+              <Text style={{ fontSize: 11.5, color: t.textSecondary, marginTop: 8, lineHeight: 16 }}>
+                Location gives each lead to the nearest agent (from agent profile locations). Performance follows the Team Dashboard booking ranking.
+              </Text>
+            </>
+          )}
+        </View>
+      ) : null}
 
       {/* Select-all bar */}
       {leads.length > 0 && (
@@ -442,47 +560,28 @@ export default function UnassignedLeadsScreen() {
 
   return (
     <View style={{ flex: 1, backgroundColor: t.primaryBg }}>
-      {/* Source dropdown (left) + Search bar */}
-      <View style={{ paddingHorizontal: 16, paddingTop: 14, paddingBottom: 10, flexDirection: 'row', gap: 8 }}>
-        <TouchableOpacity
-          ref={filterBtnRef}
-          onPress={openFilterMenu}
-          activeOpacity={0.8}
-          style={[
-            styles.filterBtn,
-            {
-              backgroundColor: source ? t.badgeBg : t.cardBg,
-              borderColor: source ? t.brand : t.border,
-            },
-          ]}
-        >
-          <Filter size={14} color={source ? t.brand : t.textSecondary} />
-          <Text
-            style={{ fontSize: 13, fontWeight: '600', color: source ? t.badgeText : t.textPrimary }}
-            numberOfLines={1}
+      {/* Same header as Leads: back · title · filter · search */}
+      <ScreenHeader
+        title="Unassigned Leads"
+        subtitle={`${filteredTotal} ${filteredTotal === 1 ? 'lead' : 'leads'}`}
+        actions={[
+          { key: 'filter', icon: Filter, label: 'Filter by source', onPress: openFilterMenu, active: !!source, badge: source ? 1 : undefined },
+        ]}
+        search={{ value: searchInput, onChangeText: setSearchInput, placeholder: 'Search any lead detail...' }}
+      />
+      {source ? (
+        <View style={{ paddingHorizontal: 16, paddingBottom: 8, flexDirection: 'row' }}>
+          <TouchableOpacity
+            onPress={() => setSource('')}
+            style={[styles.rowCenter, { gap: 6, paddingHorizontal: 12, height: 32, borderRadius: 16, borderWidth: 1, borderColor: t.brand, backgroundColor: t.badgeBg }]}
+            accessibilityLabel={`Remove ${currentSourceLabel} filter`}
           >
-            {currentSourceLabel}
-          </Text>
-          <ChevronDown size={14} color={source ? t.brand : t.textSecondary} />
-        </TouchableOpacity>
-
-        <View style={[styles.searchBox, { flex: 1, backgroundColor: t.cardBg, borderColor: t.border }]}>
-          <Search size={16} color={t.textSecondary} />
-          <TextInput
-            style={{ flex: 1, color: t.textPrimary, fontSize: 14, paddingVertical: 0 }}
-            placeholder="Search name, phone, email..."
-            placeholderTextColor={t.textMuted}
-            value={searchInput}
-            onChangeText={setSearchInput}
-            returnKeyType="search"
-          />
-          {searchInput !== '' && (
-            <TouchableOpacity onPress={() => setSearchInput('')} hitSlop={8}>
-              <X size={16} color={t.textSecondary} />
-            </TouchableOpacity>
-          )}
+            <Filter size={12} color={t.brand} />
+            <Text style={{ fontSize: 12.5, fontWeight: '700', color: t.badgeText }}>{currentSourceLabel}</Text>
+            <X size={12} color={t.brand} />
+          </TouchableOpacity>
         </View>
-      </View>
+      ) : null}
 
       <FlatList
         data={leads}
@@ -529,10 +628,12 @@ export default function UnassignedLeadsScreen() {
             <X size={16} color={t.textSecondary} />
             <Text style={{ color: t.textPrimary, fontWeight: '600', fontSize: 13 }}>{selectedIds.size} selected</Text>
           </TouchableOpacity>
+          {canAssignLeads && (
           <TouchableOpacity onPress={openBulkAssign} style={[styles.primaryBtnSm, { backgroundColor: t.brand, marginTop: 0 }]}>
             <UserCheck size={14} color="#fff" />
             <Text style={styles.primaryBtnText}>Assign Selected</Text>
           </TouchableOpacity>
+          )}
         </View>
       )}
 
@@ -637,24 +738,15 @@ export default function UnassignedLeadsScreen() {
 
       {/* Source filter dropdown menu */}
       <Modal
-        visible={!!filterMenuPos}
+        visible={filterOpen}
         transparent
-        animationType="fade"
+        animationType="slide"
         statusBarTranslucent
-        onRequestClose={() => setFilterMenuPos(null)}
+        onRequestClose={() => setFilterOpen(false)}
       >
-        <TouchableOpacity style={{ flex: 1 }} activeOpacity={1} onPress={() => setFilterMenuPos(null)}>
-          <View
-            style={[
-              styles.dropdownMenu,
-              {
-                top: filterMenuPos?.top ?? 0,
-                left: filterMenuPos?.left ?? 16,
-                backgroundColor: t.cardBg,
-                borderColor: t.border,
-              },
-            ]}
-          >
+        <TouchableOpacity style={{ flex: 1, justifyContent: 'flex-end', backgroundColor: 'rgba(2,6,23,0.5)' }} activeOpacity={1} onPress={() => setFilterOpen(false)}>
+          <View style={{ backgroundColor: t.cardBg, borderTopLeftRadius: 24, borderTopRightRadius: 24, padding: 16, paddingBottom: 32, gap: 4 }}>
+            <Text style={{ fontSize: 17, fontWeight: '800', color: t.textPrimary, marginBottom: 8 }}>Source</Text>
             {SOURCE_FILTERS.map((f) => {
               const active = source === f.value;
               return (
@@ -662,7 +754,7 @@ export default function UnassignedLeadsScreen() {
                   key={f.label}
                   onPress={() => {
                     setSource(f.value);
-                    setFilterMenuPos(null);
+                    setFilterOpen(false);
                   }}
                   style={[styles.dropdownItem, active && { backgroundColor: t.badgeBg }]}
                 >
@@ -688,6 +780,25 @@ export default function UnassignedLeadsScreen() {
           </View>
         </TouchableOpacity>
       </Modal>
+
+      <ConfirmSheet
+        visible={!!autoMode}
+        title={autoMode === 'location' ? 'Assign by location?' : 'Assign by performance?'}
+        message={`All ${stats?.totalUnassigned ?? ''} unassigned leads in your team will be assigned ${
+          autoMode === 'location' ? 'to the nearest agent by location' : 'by Team Dashboard booking performance'
+        }. You'll see who got which leads.`}
+        confirmLabel="Assign now"
+        busy={autoRunning}
+        onClose={() => !autoRunning && setAutoMode(null)}
+        onConfirm={runAutoAssign}
+      />
+      <ResultSheet
+        visible={!!autoResult}
+        title={autoResult?.title ?? ''}
+        message={autoResult?.message ?? ''}
+        groups={autoResult?.groups ?? []}
+        onClose={() => setAutoResult(null)}
+      />
 
       {/* Delete confirm */}
       <Modal visible={!!deleteTarget} transparent animationType="fade" onRequestClose={() => setDeleteTarget(null)}>
@@ -728,6 +839,25 @@ export default function UnassignedLeadsScreen() {
 }
 
 const styles = StyleSheet.create({
+  autoCard: {
+    borderWidth: 1,
+    borderRadius: 14,
+    padding: 12,
+  },
+  autoBtn: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 6,
+    borderWidth: 1.5,
+    borderRadius: 12,
+    paddingVertical: 10,
+  },
+  autoBtnText: {
+    fontSize: 13,
+    fontWeight: '700',
+  },
   rowCenter: { flexDirection: 'row', alignItems: 'center' },
   rowStart: { flexDirection: 'row', alignItems: 'flex-start', gap: 10 },
   rowBetween: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
@@ -755,28 +885,6 @@ const styles = StyleSheet.create({
   statValue: { fontSize: 16, fontWeight: '800' },
   statLabel: { fontSize: 10, fontWeight: '600', marginTop: 1 },
 
-  filterBtn: {
-    height: 44,
-    borderRadius: 14,
-    borderWidth: 1,
-    paddingHorizontal: 12,
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 6,
-    maxWidth: 130,
-  },
-  dropdownMenu: {
-    position: 'absolute',
-    minWidth: 170,
-    borderRadius: 14,
-    borderWidth: 1,
-    padding: 6,
-    shadowColor: '#000',
-    shadowOpacity: 0.15,
-    shadowRadius: 14,
-    shadowOffset: { width: 0, height: 6 },
-    elevation: 8,
-  },
   dropdownItem: {
     flexDirection: 'row',
     alignItems: 'center',

@@ -15,7 +15,6 @@
       },
       "channel": "development"
     },
-
     "preview": {
       "distribution": "internal",
       "android": {
@@ -30,7 +29,6 @@
       },
       "channel": "preview"
     },
-
     "internal-testing": {
       "distribution": "store",
       "android": {
@@ -42,11 +40,11 @@
       "autoIncrement": true,
       "env": {
         "EXPO_PUBLIC_API_URL": "https://uproptech.com",
-        "NPM_CONFIG_LEGACY_PEER_DEPS": "true"
+        "NPM_CONFIG_LEGACY_PEER_DEPS": "true",
+        "EXPO_PUBLIC_ENABLE_PLAN_PURCHASES": "false"
       },
       "channel": "preview"
     },
-
     "production": {
       "autoIncrement": true,
       "android": {
@@ -57,12 +55,12 @@
       },
       "env": {
         "EXPO_PUBLIC_API_URL": "https://uproptech.com",
-        "NPM_CONFIG_LEGACY_PEER_DEPS": "true"
+        "NPM_CONFIG_LEGACY_PEER_DEPS": "true",
+        "EXPO_PUBLIC_ENABLE_PLAN_PURCHASES": "false"
       },
       "channel": "production"
     }
   },
-
   "submit": {
     "production": {
       "android": {
@@ -70,9 +68,9 @@
         "releaseStatus": "completed"
       },
       "ios": {
-  "appleId": "ultrakeyit@gmail.com",
-  "ascAppId": "6816377854"
-}
+        "appleId": "ultrakeyit@gmail.com",
+        "ascAppId": "6816377854"
+      }
     }
   }
 }

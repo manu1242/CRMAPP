@@ -250,6 +250,29 @@ export function resetNavigationLock() {
 }
 
 /**
+ * Home button: jump straight to the home (dashboard) screen and drop every screen stacked above it,
+ * instead of walking back through the previous screens one by one.
+ *  • Home already in the stack → pop everything above it (dismissTo keeps its state, no reload).
+ *  • Home not in the stack     → clear the stack and replace with home, so Back can't return to old screens.
+ */
+export function goHome(homeHref: any) {
+  resetNavigationLock();
+  const routerObj = expoRouter as any;
+  const { path } = normalizeHref(homeHref);
+  try {
+    if (path && isRouteInStack(path)) {
+      routerObj.dismissTo(homeHref);
+      return;
+    }
+    if (routerObj.canDismiss?.()) routerObj.dismissAll();
+  } catch {
+    // fall through to replace
+  }
+  resetNavigationLock();
+  routerObj.replace(homeHref);
+}
+
+/**
  * Counts consecutive duplicate routes at the top of the active navigation stack.
  * Used by BackHandler to pop past duplicate instances and return to the actual unique previous screen.
  */

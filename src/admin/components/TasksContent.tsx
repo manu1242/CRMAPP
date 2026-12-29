@@ -7,7 +7,6 @@ import {
   ActivityIndicator,
   RefreshControl,
   Modal,
-  TextInput,
   Linking,
 } from 'react-native';
 import { useRouter } from 'expo-router';
@@ -29,6 +28,8 @@ import {
   ExternalLink,
   AlertCircle,
 } from 'lucide-react-native';
+import { DateTimeFields } from '../../components/DateTimeField';
+import { formatDateValue, formatTimeValue, nowInCrm, scheduleError, splitDateTime, toApiDateTime } from '../../utils/crmDateTime';
 import { TaskService } from '../services/TaskService';
 import {
   TaskLeadItem,
@@ -44,6 +45,7 @@ import { useIsMounted } from '../../hooks/useIsMounted';
 import ConnectionStateView from '../../app/components/ConnectionStateView';
 import TaskCard from './TaskCard';
 import { useBottomNavSpacing } from '../../hooks/useBottomNavSpacing';
+import { usePermissions } from '../../authorization/hooks/usePermission';
 
 // Helper date utilities
 // Week runs Sunday–Saturday to match the Web Tasks page (TasksController.GetTasksByDate
@@ -54,6 +56,9 @@ function getWeekStart(d: Date): Date {
   date.setHours(0, 0, 0, 0);
   return date;
 }
+
+/** India's date, `days` from today, as yyyy-MM-dd. */
+const crmDay = (days: number) => nowInCrm(Date.now() + days * 86400000).date;
 
 function formatDateISO(d: Date): string {
   const year = d.getFullYear();
@@ -80,6 +85,7 @@ function formatFollowUpTime(dateStr?: string): string {
 }
 
 export default function TasksContent() {
+  const { canEdit } = usePermissions();
   const { isDark } = useTheme();
   const router = useRouter();
   const adminTheme = getAdminTheme(isDark);
@@ -142,7 +148,8 @@ export default function TasksContent() {
 
   // Reschedule Modal state
   const [rescheduleLead, setRescheduleLead] = useState<TaskLeadItem | null>(null);
-  const [newDateInput, setNewDateInput] = useState<string>('');
+  const [newDateInput, setNewDateInput] = useState<string>(''); // yyyy-MM-dd
+  const [newTimeInput, setNewTimeInput] = useState<string>(''); // HH:mm
 
   // isMounted guard for the imperative markNotificationsRead call
   const isMounted = useIsMounted();
@@ -199,42 +206,39 @@ export default function TasksContent() {
 
   const openRescheduleModal = useCallback((task: TaskLeadItem) => {
     setRescheduleLead(task);
-    setNewDateInput(formatDateISO(addDays(new Date(), 1)));
+    setNewDateInput(crmDay(1));
+    setNewTimeInput(splitDateTime(task.followUpDate).time || '10:00'); // keep the reminder's own time
   }, []);
 
   const handleRescheduleSubmit = useCallback(() => {
-    if (!rescheduleLead || !newDateInput) return;
-    const dateRegex = /^\d{4}-\d{2}-\d{2}$/;
-    if (!dateRegex.test(newDateInput.trim())) {
-      Toast.show({
-        type: 'error',
-        text1: 'Invalid Date',
-        text2: 'Please enter date in YYYY-MM-DD format.',
-      });
+    if (!rescheduleLead) return;
+    const problem = scheduleError(newDateInput, newTimeInput);
+    if (problem) {
+      Toast.show({ type: 'error', text1: 'Check the date and time', text2: problem });
       return;
     }
 
     rescheduleMutation.mutate(
-      { leadId: rescheduleLead.leadId, newDate: newDateInput.trim() },
+      { leadId: rescheduleLead.leadId, newDate: toApiDateTime(newDateInput, newTimeInput) },
       {
         onSuccess: (res) => {
           Toast.show({
             type: 'success',
             text1: 'Task Rescheduled',
-            text2: res.message || `Moved to ${newDateInput.trim()}`,
+            text2: res.message || `Moved to ${formatDateValue(newDateInput)}, ${formatTimeValue(newTimeInput)}`,
           });
           setRescheduleLead(null);
         },
-        onError: () => {
+        onError: (err: any) => {
           Toast.show({
             type: 'error',
             text1: 'Reschedule Failed',
-            text2: 'Failed to update task date.',
+            text2: err?.response?.data?.message || 'Failed to update task date.',
           });
         },
       }
     );
-  }, [rescheduleMutation, rescheduleLead, newDateInput]);
+  }, [rescheduleMutation, rescheduleLead, newDateInput, newTimeInput]);
 
   const handleMarkNotificationsRead = useCallback(async () => {
     try {
@@ -725,8 +729,8 @@ export default function TasksContent() {
                 <TaskCard
                   key={task.leadId}
                   task={task}
-                  onToggleComplete={handleToggleComplete}
-                  onReschedule={openRescheduleModal}
+                  onToggleComplete={canEdit('Tasks') ? handleToggleComplete : undefined}
+                  onReschedule={canEdit('Tasks') ? openRescheduleModal : undefined}
                 />
               ))}
             </View>
@@ -775,7 +779,7 @@ export default function TasksContent() {
               ].map((p) => (
                 <TouchableOpacity
                   key={p.label}
-                  onPress={() => setNewDateInput(formatDateISO(addDays(new Date(), p.days)))}
+                  onPress={() => setNewDateInput(crmDay(p.days))}
                   style={{
                     backgroundColor: inputBg,
                     paddingHorizontal: 12,
@@ -790,21 +794,15 @@ export default function TasksContent() {
 
             <View style={{ gap: 6 }}>
               <Text style={{ fontSize: 12, fontWeight: '600', color: textColor }}>
-                Target Date (YYYY-MM-DD):
+                New date and time (India time)
               </Text>
-              <TextInput
-                value={newDateInput}
-                onChangeText={setNewDateInput}
-                placeholder="YYYY-MM-DD"
-                placeholderTextColor={subTextColor}
-                style={{
-                  borderWidth: 1,
-                  borderColor: borderCol,
-                  borderRadius: 10,
-                  padding: 12,
-                  color: textColor,
-                  fontSize: 14,
-                  backgroundColor: bgColor,
+              <DateTimeFields
+                date={newDateInput}
+                time={newTimeInput}
+                minDate={crmDay(0)}
+                onChange={(date, time) => {
+                  setNewDateInput(date);
+                  setNewTimeInput(time);
                 }}
               />
             </View>

@@ -1,14 +1,25 @@
-import { Platform, AppState, AppStateStatus } from 'react-native';
+import { Platform, AppState, AppStateStatus, Linking } from 'react-native';
 import Constants from 'expo-constants';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { NotificationService } from './NotificationService';
+import { TokenStorage } from '../auth/storage/TokenStorage';
+import { SecureStorage } from '../auth/storage/SecureStorage';
+import { navigateToNotification } from '../utils/notificationNavigator';
+import { NotificationPayload } from '../utils/notificationTarget';
 
 const CACHED_PUSH_TOKEN_KEY = 'crm_cached_expo_push_token';
+const CACHED_NATIVE_TOKEN_KEY = 'crm_cached_native_push_token';
+const REGISTRATION_KEY = 'crm_push_registration';
 const EAS_PROJECT_ID = '77acddcb-ef08-4cb4-8559-6a9b7b986d36';
 
 // Minimum interval (ms) between token re-registration attempts on foreground resume.
 // Prevents spamming the backend if the user rapidly switches apps.
 const TOKEN_REREGISTER_INTERVAL_MS = 10 * 60 * 1000; // 10 minutes
+
+/** Waits between attempts when the phone couldn't be registered (no signal, server restarting). */
+const RETRY_DELAYS_MS = [10 * 1000, 60 * 1000, 5 * 60 * 1000];
+
+const isExpoToken = (token?: string | null): token is string => /^Expo(nent)?PushToken\[.+\]$/.test(token || '');
 
 // Safe dynamic accessor for expo-notifications
 let NotificationsModule: typeof import('expo-notifications') | null = null;
@@ -49,18 +60,184 @@ if (NotificationsModule && NotificationsModule.setNotificationHandler) {
 export interface LocalNotificationPayload {
   title: string;
   body: string;
+  /** iOS: second bold line under the title. Android ignores it. */
+  subtitle?: string;
   data?: Record<string, any>;
   sound?: boolean;
 }
 
-let activeToken: string | null = null;
-let lastHandledResponseId: string | null = null;
-let lastHandledResponseTime = 0;
-let lastTokenRegistrationTime = 0;
+/**
+ * Android fixes a channel's importance the first time it is created: later setNotificationChannelAsync calls
+ * cannot raise it. Phones that got "default" from an older build (or where it was lowered) never showed
+ * heads-up / lock-screen alerts. A new versioned id gets a fresh HIGH channel on every phone — the same
+ * approach as the WorkSphere app ("worksphere-notifications-v2"). The server sends this id
+ * (CRM_Mahi ExpoPushNotificationService.DefaultChannelId) — keep both in step.
+ */
+const DEFAULT_CHANNEL_ID = 'crm-alerts-v2';
+const FOLLOWUP_CHANNEL_ID = 'crm-followups-v2';
+/** Pushes from a server that still names the old channel land here; also Android 13's permission prompt needs a channel. */
+const LEGACY_CHANNEL_ID = 'default';
+
+/**
+ * Android picks the channel from the TRIGGER (`{ channelId }` = deliver now on that channel).
+ * `trigger: null` sends the notification to Expo's generic "Miscellaneous" fallback channel instead,
+ * which ignores our lock-screen / vibration / sound settings. iOS has no channels: `null` = deliver now.
+ */
+function immediateTrigger(channelId: string): any {
+  return Platform.OS === 'android' ? { channelId } : null;
+}
+
+// Channels must exist before a local notification is posted to them; create once, lazily.
+let channelsPromise: Promise<void> | null = null;
+function ensureAndroidChannels(): Promise<void> {
+  if (Platform.OS !== 'android' || !NotificationsModule?.setNotificationChannelAsync) return Promise.resolve();
+  if (!channelsPromise) {
+    const N = NotificationsModule;
+    const legacy = N.setNotificationChannelAsync(LEGACY_CHANNEL_ID, {
+      name: 'General Notifications (older)',
+      importance: N.AndroidImportance?.HIGH ?? 4,
+      sound: 'default',
+      enableVibrate: true,
+      lockscreenVisibility: N.AndroidNotificationVisibility?.PUBLIC ?? 1,
+    });
+    channelsPromise = Promise.all([
+      legacy,
+      N.setNotificationChannelAsync(DEFAULT_CHANNEL_ID, {
+        name: 'CRM Alerts',
+        description: 'CRM updates, lead assignments, task reminders, and finance alerts',
+        // HIGH importance → heads-up banner, sound, tray + lock screen.
+        // NOTE: Android locks channel settings after first creation — to change them, bump the id (…-v3).
+        importance: N.AndroidImportance?.HIGH ?? 4,
+        vibrationPattern: [0, 250, 250, 250],
+        lightColor: '#10b981',
+        sound: 'default',
+        enableVibrate: true,
+        showBadge: true,
+        // PUBLIC → notification content visible on lock screen without unlocking
+        lockscreenVisibility: N.AndroidNotificationVisibility?.PUBLIC ?? 1,
+        audioAttributes: {
+          usage: N.AndroidAudioUsage?.NOTIFICATION ?? 5,
+          contentType: N.AndroidAudioContentType?.SONIFICATION ?? 4,
+        },
+      }),
+      N.setNotificationChannelAsync(FOLLOWUP_CHANNEL_ID, {
+        name: 'Follow-Up Reminders',
+        description: 'Scheduled follow-up and overdue task reminders',
+        importance: N.AndroidImportance?.MAX ?? 5,
+        vibrationPattern: [0, 500, 300, 500],
+        lightColor: '#f59e0b',
+        sound: 'default',
+        enableVibrate: true,
+        showBadge: true,
+        lockscreenVisibility: N.AndroidNotificationVisibility?.PUBLIC ?? 1,
+      }),
+    ])
+      .then(() => undefined)
+      .catch((err) => {
+        channelsPromise = null; // retry next time
+        console.warn('[Notifications] Could not create Android channels:', err?.message);
+      });
+  }
+  return channelsPromise;
+}
+
+// ---------------------------------------------------------------------------
+// Tap navigation is held until the app can actually show the screen:
+// on a cold start the splash/index screen and the auth guard both `replace()` the route
+// after boot, which would wipe an early push. Same when the user is signed out.
+// ---------------------------------------------------------------------------
+let navigationReady = false;
+let navRouter: any = null;
+let pendingTap: NotificationPayload | null = null;
+let onTappedCallback: (() => void) | undefined;
+
+function markTappedNotificationRead(data: Record<string, any>): void {
+  const notificationId = Number(data.notificationId) || undefined;
+  const relatedEntityId = Number(data.entityId ?? data.relatedEntityId) || undefined;
+  if (!notificationId && !relatedEntityId) return;
+  NotificationService.markReadFromPush({
+    notificationId,
+    type: data.type || undefined,
+    relatedEntityId: notificationId ? undefined : relatedEntityId,
+    relatedEntityType: data.relatedEntityType || data.entityType || undefined,
+  })
+    .then(() => onTappedCallback?.())
+    .catch((e: any) => console.warn('[Notifications] mark-read failed:', e?.message));
+}
+
+function openTapped(data: NotificationPayload): void {
+  markTappedNotificationRead(data);
+  navigateToNotification(data, navRouter, { fallback: '/admin/AdminNotification' }).catch((err: any) => {
+    console.warn('[Notifications] Could not open the tapped notification:', err?.message);
+  });
+}
+
 const handledResponseIds = new Set<string>();
 
 // ---------------------------------------------------------------------------
-// A4 Fix: AppState foreground listener so the token is always re-validated
+// Registration of this phone with the CRM server.
+//   expoToken   — sent as `token`, delivered through the Expo Push service (iOS + Android)
+//   nativeToken — sent as `deviceToken`, Android only, delivered through Firebase
+// The two are never mixed: Firebase refuses Expo tokens and Expo refuses Firebase tokens.
+// ---------------------------------------------------------------------------
+let expoToken: string | null = null;
+let nativeToken: string | null = null;
+let lastTokenRegistrationTime = 0;
+let registering: Promise<string | null> | null = null;
+let releasing: Promise<void> | null = null;
+let retryTimer: ReturnType<typeof setTimeout> | null = null;
+let retryCount = 0;
+let tokenSubscription: { remove: () => void } | null = null;
+
+function cancelRetry(): void {
+  if (retryTimer) clearTimeout(retryTimer);
+  retryTimer = null;
+}
+
+function scheduleRetry(): void {
+  if (retryTimer || retryCount >= RETRY_DELAYS_MS.length) return;
+  retryTimer = setTimeout(() => {
+    retryTimer = null;
+    DeviceNotificationService.init().catch(() => {});
+  }, RETRY_DELAYS_MS[retryCount++]);
+}
+
+/** Firebase / Apple can replace the token while the app runs; the old one stops working at that moment. */
+function listenForTokenChanges(): void {
+  if (tokenSubscription || !NotificationsModule?.addPushTokenListener) return;
+  tokenSubscription = NotificationsModule.addPushTokenListener((token) => {
+    // Also fires for the token this app just asked for, so only a different one counts
+    if (registering || typeof token?.data !== 'string' || !nativeToken || token.data === nativeToken) return;
+    console.log('[Notifications] The push token changed; registering the new one');
+    nativeToken = null;
+    DeviceNotificationService.init().catch(() => {});
+  });
+}
+
+async function readCachedTokens(): Promise<{ expo: string | null; native: string | null }> {
+  const cached = await AsyncStorage.getItem(CACHED_PUSH_TOKEN_KEY);
+  return {
+    // Older app versions could store a Firebase token under this key
+    expo: expoToken ?? (isExpoToken(cached) ? cached : null),
+    native: nativeToken ?? (await AsyncStorage.getItem(CACHED_NATIVE_TOKEN_KEY)),
+  };
+}
+
+export type PushPermission = 'granted' | 'denied' | 'undetermined' | 'unavailable';
+
+export interface PushDeviceStatus {
+  permission: PushPermission;
+  /** false once the system no longer shows the Allow dialog: only the phone's settings can turn it on. */
+  canAskAgain: boolean;
+  /** Android channels and whether the user has silenced them; empty on iOS. */
+  channels: { id: string; name: string; enabled: boolean }[];
+  hasExpoToken: boolean;
+  hasNativeToken: boolean;
+  lastRegisteredAt: string | null;
+}
+
+// ---------------------------------------------------------------------------
+// AppState foreground listener so the token is always re-validated
 // when the user brings the app back to the front. Covered for both platforms:
 //   - Android: app resumed from background / task switcher
 //   - iOS: app resumed from background (foreground via home button / switcher)
@@ -83,152 +260,103 @@ function attachAppStateForegroundListener(): void {
 
 export const DeviceNotificationService = {
   /**
-   * Initialize notification channels (Android), request OS permissions (Android 13+ / iOS),
-   * generate an Expo Push Token (works for both APNs on iOS and FCM/GCM on Android),
-   * and register the token with the CRM backend.
-   *
-   * Safe to call multiple times — re-registration is debounced by TOKEN_REREGISTER_INTERVAL_MS.
-   * Must be called AFTER the user is authenticated so the backend JWT is valid.
+   * Registers this phone for the signed-in user: channels (Android), permission, tokens, then the CRM server.
+   * Does nothing while signed out (the server needs to know whose phone this is) or while impersonating
+   * (the phone would start receiving the impersonated user's alerts). Concurrent calls share one run.
    */
-  init: async (): Promise<string | null> => {
+  init: (): Promise<string | null> => {
+    if (!registering) {
+      registering = DeviceNotificationService._register().finally(() => {
+        registering = null;
+      });
+    }
+    return registering;
+  },
+
+  _register: async (): Promise<string | null> => {
     if (!NotificationsModule) {
       console.log('[Notifications] Skipping push initialization (module unavailable)');
       return null;
     }
+    // A sign-out may still be taking the previous user off this phone
+    if (releasing) await releasing.catch(() => {});
+    if (!(await TokenStorage.getAccessToken())) return null;
+    if ((await SecureStorage.getItem('crm_is_impersonating')) === 'true') return null;
+    const epoch = TokenStorage.getSessionEpoch();
+    const signedOut = () => epoch !== TokenStorage.getSessionEpoch();
 
     try {
-      // ── Android: Set up high-importance notification channel ─────────────
-      // Required for Android 8.0+ (Oreo). Without a channel, notifications are
-      // silently dropped. The channel controls: sound, vibration, lock-screen
-      // visibility, LED color, and importance level.
-      if (Platform.OS === 'android' && NotificationsModule.setNotificationChannelAsync) {
-        await NotificationsModule.setNotificationChannelAsync('default', {
-          name: 'General Notifications',
-          description: 'CRM updates, lead assignments, task reminders, and finance alerts',
-          // HIGH importance → heads-up banner, sound, tray + lock screen.
-          // NOTE: Android locks channel settings after first creation; reinstall to apply changes.
-          importance: NotificationsModule.AndroidImportance?.HIGH ?? 4,
-          vibrationPattern: [0, 250, 250, 250],
-          lightColor: '#10b981',
-          sound: 'default',
-          enableVibrate: true,
-          showBadge: true,
-          // PUBLIC → notification content visible on lock screen without unlocking
-          lockscreenVisibility: NotificationsModule.AndroidNotificationVisibility?.PUBLIC ?? 1,
-          audioAttributes: {
-            usage: NotificationsModule.AndroidAudioUsage?.NOTIFICATION ?? 5,
-            contentType: NotificationsModule.AndroidAudioContentType?.SONIFICATION ?? 4,
-          },
-        });
+      attachAppStateForegroundListener();
+      listenForTokenChanges();
+      // Android 13+ shows its permission dialog only after a channel exists
+      await ensureAndroidChannels();
 
-        // ── Additional channel: follow-up reminders (urgent) ───────────────
-        await NotificationsModule.setNotificationChannelAsync('followup-reminders', {
-          name: 'Follow-Up Reminders',
-          description: 'Scheduled follow-up and overdue task reminders',
-          importance: NotificationsModule.AndroidImportance?.MAX ?? 5,
-          vibrationPattern: [0, 500, 300, 500],
-          lightColor: '#f59e0b',
-          sound: 'default',
-          enableVibrate: true,
-          showBadge: true,
-          lockscreenVisibility: NotificationsModule.AndroidNotificationVisibility?.PUBLIC ?? 1,
-        });
+      const existing = await NotificationsModule.getPermissionsAsync();
+      let status = existing.status;
+      // iOS "provisional" only delivers quietly to Notification Center — ask for the real permission
+      const PROVISIONAL = NotificationsModule.IosAuthorizationStatus?.PROVISIONAL ?? 3;
+      const isIosProvisional = Platform.OS === 'ios' && existing.ios?.status === PROVISIONAL;
+      if ((status !== 'granted' && existing.canAskAgain) || isIosProvisional) {
+        ({ status } = await NotificationsModule.requestPermissionsAsync({
+          ios: { allowAlert: true, allowBadge: true, allowSound: true },
+        }));
       }
-
-      // ── iOS + Android 13+: Request notification permissions ───────────────
-      // On Android 13+: triggers the POST_NOTIFICATIONS runtime permission dialog.
-      // On iOS: triggers the APNs permission dialog (alert, badge, sound).
-      // On older Android: getPermissionsAsync() always returns 'granted'.
-      if (NotificationsModule.getPermissionsAsync && NotificationsModule.requestPermissionsAsync) {
-        const { status: existingStatus } = await NotificationsModule.getPermissionsAsync();
-        let finalStatus = existingStatus;
-
-        if (existingStatus !== 'granted') {
-          const { status } = await NotificationsModule.requestPermissionsAsync({
-            ios: {
-              allowAlert: true,
-              allowBadge: true,
-              allowSound: true,
-              // allowProvisional delivers quiet notifications to the iOS
-              // notification centre without an upfront permission dialog.
-              allowProvisional: true,
-            },
-          });
-          finalStatus = status;
-        }
-
-        console.log(`[Notifications] Permission status: ${finalStatus} (was ${existingStatus})`);
-        if (finalStatus !== 'granted') {
-          console.log('[Notifications] Push notification permission not granted by user — will retry when the app returns to foreground');
-          // Attach foreground listener anyway so we retry when user returns
-          attachAppStateForegroundListener();
-          return null;
-        }
-      }
-
-      // ── Resolve EAS Project ID ────────────────────────────────────────────
-      const projectId =
-        Constants?.expoConfig?.extra?.eas?.projectId ??
-        Constants?.easConfig?.projectId ??
-        EAS_PROJECT_ID;
-
-      // ── Generate Expo Push Token ──────────────────────────────────────────
-      // getExpoPushTokenAsync works on both platforms:
-      //   • iOS  → Expo proxies through APNs (Apple Push Notification service)
-      //   • Android → Expo proxies through FCM/GCM
-      // Returns a token in the form: ExponentPushToken[xxxxxxxxxxxxxxxxxxxxxx]
-      let token: string | null = null;
-      let nativeToken: string | null = null;
-
-      // Native FCM token (Android). The backend's CRM event pushes (FcmService → Firebase Admin)
-      // can only be delivered to this token type — Firebase rejects Expo tokens.
-      if (Platform.OS === 'android' && NotificationsModule.getDevicePushTokenAsync) {
-        try {
-          const deviceTokenData = await NotificationsModule.getDevicePushTokenAsync();
-          nativeToken = typeof deviceTokenData?.data === 'string' ? deviceTokenData.data : null;
-        } catch (nativeErr: any) {
-          // Usually: google-services.json missing from the build ("Default FirebaseApp is not initialized")
-          console.warn('[Notifications] Native FCM token unavailable:', nativeErr?.message);
-        }
-      }
-
-      if (NotificationsModule.getExpoPushTokenAsync) {
-        try {
-          const tokenData = await NotificationsModule.getExpoPushTokenAsync(projectId ? { projectId } : undefined);
-          token = tokenData.data;
-        } catch (tokenErr: any) {
-          console.warn('[Notifications] Expo push token unavailable:', tokenErr?.message);
-        }
-      }
-
-      if (!token && !nativeToken) {
-        console.warn('[Notifications] No push token generated — check google-services.json / EAS FCM credentials');
-        attachAppStateForegroundListener();
+      if (status !== 'granted') {
+        console.log(`[Notifications] Permission ${status}; checked again when the app is reopened`);
         return null;
       }
-      console.log(`[Notifications] Tokens: expo=${token ? 'yes' : 'no'}, native=${nativeToken ? 'yes' : 'no'}`);
 
-      activeToken = token ?? nativeToken;
-      await AsyncStorage.setItem(CACHED_PUSH_TOKEN_KEY, activeToken as string);
-
-      // ── Register token with CRM backend ───────────────────────────────────
-      // Platform string tells the backend whether to handle as iOS (APNs) or Android (FCM).
-      const platformName = Platform.OS === 'ios' ? 'iOS' : 'Android';
-      try {
-        const res = await NotificationService.saveDeviceToken(token ?? '', platformName, nativeToken);
-        lastTokenRegistrationTime = Date.now();
-        console.log(
-          `[Notifications] Registered ${platformName} push tokens with backend` +
-            (res?.data ? ` (crmEventPushReady=${res.data.crmEventPushReady})` : '')
-        );
-      } catch (saveErr: any) {
-        console.warn('[Notifications] Failed to sync push token with backend:', saveErr?.message);
+      let native: string | null = null;
+      if (Platform.OS === 'android') {
+        try {
+          const deviceToken = await NotificationsModule.getDevicePushTokenAsync();
+          native = typeof deviceToken?.data === 'string' ? deviceToken.data : null;
+        } catch (err: any) {
+          // Usually: google-services.json missing from the build ("Default FirebaseApp is not initialized")
+          console.warn('[Notifications] Firebase token unavailable:', err?.message);
+        }
       }
 
-      // ── Attach AppState foreground re-registration listener ───────────────
-      attachAppStateForegroundListener();
+      const projectId =
+        Constants?.expoConfig?.extra?.eas?.projectId ?? Constants?.easConfig?.projectId ?? EAS_PROJECT_ID;
+      let expo: string | null = null;
+      try {
+        const token = (await NotificationsModule.getExpoPushTokenAsync({ projectId })).data;
+        expo = isExpoToken(token) ? token : null;
+      } catch (err: any) {
+        console.warn('[Notifications] Expo push token unavailable:', err?.message);
+      }
 
-      return activeToken;
+      if (signedOut()) return null;
+      if (!expo && !native) {
+        console.warn('[Notifications] No push token — check the connection, google-services.json and the EAS push credentials');
+        scheduleRetry();
+        return null;
+      }
+
+      expoToken = expo;
+      nativeToken = native;
+      if (expo) await AsyncStorage.setItem(CACHED_PUSH_TOKEN_KEY, expo);
+      else await AsyncStorage.removeItem(CACHED_PUSH_TOKEN_KEY);
+      if (native) await AsyncStorage.setItem(CACHED_NATIVE_TOKEN_KEY, native);
+
+      const platform = Platform.OS === 'ios' ? 'iOS' : 'Android';
+      try {
+        await NotificationService.saveDeviceToken(expo ?? '', platform, native);
+        if (signedOut()) return null;
+        lastTokenRegistrationTime = Date.now();
+        cancelRetry();
+        if (expo) retryCount = 0;
+        await AsyncStorage.setItem(REGISTRATION_KEY, new Date(lastTokenRegistrationTime).toISOString());
+        console.log(`[Notifications] ${platform} registered: expo=${expo ? 'yes' : 'no'}, firebase=${native ? 'yes' : 'no'}`);
+        // One of the two is missing: try again later so the backup route exists as well
+        if (!expo) scheduleRetry();
+      } catch (err: any) {
+        const code = err?.response?.status;
+        console.warn('[Notifications] The server did not register this phone:', code ?? err?.message);
+        if (!code || code >= 500 || code === 429) scheduleRetry();
+      }
+      return expo;
     } catch (err: any) {
       console.warn('[Notifications] Initialization error:', err?.message);
       return null;
@@ -236,30 +364,80 @@ export const DeviceNotificationService = {
   },
 
   /**
-   * Unregister / deactivate push token on user logout.
-   * Works for both iOS and Android — deactivates the token server-side
-   * so the user stops receiving push notifications after signing out.
+   * Sign-out: takes this phone off the ended session's user. `send` posts with that session's own token.
+   * If the server can't be told (offline, session already invalid), the phone gives up its push token
+   * instead, so the signed-out user's alerts can't appear on it; the next sign-in gets a new one.
    */
-  unregister: async (): Promise<void> => {
-    try {
-      const token = activeToken || (await AsyncStorage.getItem(CACHED_PUSH_TOKEN_KEY));
-      if (token) {
-        await NotificationService.unregisterDeviceToken(token);
-        console.log('[Notifications] Unregistered push token on logout');
-      }
-    } catch (err: any) {
-      console.warn('[Notifications] Failed to unregister push token:', err?.message);
-    } finally {
-      activeToken = null;
+  releaseDevice: (
+    send: ((expo: string | null, native: string | null) => Promise<{ success: boolean }>) | null
+  ): Promise<void> => {
+    const run = async () => {
+      const { expo, native } = await readCachedTokens();
+      expoToken = null;
+      nativeToken = null;
       lastTokenRegistrationTime = 0;
-      await AsyncStorage.removeItem(CACHED_PUSH_TOKEN_KEY).catch(() => {});
-    }
+      retryCount = 0;
+      cancelRetry();
+      await AsyncStorage.multiRemove([CACHED_PUSH_TOKEN_KEY, CACHED_NATIVE_TOKEN_KEY, REGISTRATION_KEY]).catch(() => {});
+      if (!expo && !native) return;
+      try {
+        if (!send) throw new Error('no session to sign out with');
+        await send(expo, native);
+        console.log('[Notifications] This phone was unregistered');
+      } catch (err: any) {
+        console.warn('[Notifications] Server not told about sign-out; dropping the push token:', err?.response?.status ?? err?.message);
+        await NotificationsModule?.unregisterForNotificationsAsync?.().catch(() => {});
+      }
+    };
+    const current = run().finally(() => {
+      if (releasing === current) releasing = null;
+    });
+    releasing = current;
+    return current;
   },
 
-  /**
-   * Get the current active Expo Push Token (or null if not registered).
-   */
-  getActiveToken: (): string | null => activeToken,
+  /** What this phone itself knows about its notification set-up. Contains no token. */
+  getDeviceStatus: async (): Promise<PushDeviceStatus> => {
+    const { expo, native } = await readCachedTokens();
+    const status: PushDeviceStatus = {
+      permission: 'unavailable',
+      canAskAgain: false,
+      channels: [],
+      hasExpoToken: Boolean(expo),
+      hasNativeToken: Boolean(native),
+      lastRegisteredAt: await AsyncStorage.getItem(REGISTRATION_KEY),
+    };
+    if (!NotificationsModule) return status;
+    const permission = await NotificationsModule.getPermissionsAsync();
+    status.permission = permission.status as PushPermission;
+    status.canAskAgain = permission.canAskAgain;
+    if (Platform.OS === 'android') {
+      await ensureAndroidChannels();
+      const none = NotificationsModule.AndroidImportance?.NONE ?? 0;
+      for (const id of [DEFAULT_CHANNEL_ID, FOLLOWUP_CHANNEL_ID]) {
+        const channel = await NotificationsModule.getNotificationChannelAsync(id);
+        if (channel) status.channels.push({ id, name: channel.name ?? id, enabled: channel.importance > none });
+      }
+    }
+    return status;
+  },
+
+  /** This phone's tokens, only for asking the server whether it knows them. Never show or log these. */
+  getTokensForDiagnostics: readCachedTokens,
+
+  /** The phone's own notification settings page for this app. */
+  openSystemSettings: async (): Promise<void> => {
+    const androidPackage = Constants?.expoConfig?.android?.package;
+    if (Platform.OS === 'android' && androidPackage) {
+      try {
+        await Linking.sendIntent('android.settings.APP_NOTIFICATION_SETTINGS', [
+          { key: 'android.provider.extra.APP_PACKAGE', value: androidPackage },
+        ]);
+        return;
+      } catch { /* some phones don't offer that page */ }
+    }
+    await Linking.openSettings();
+  },
 
   /**
    * A1 Fix: Schedules an IMMEDIATE local notification that appears in the
@@ -277,6 +455,7 @@ export const DeviceNotificationService = {
   triggerSystemNotification: async ({
     title,
     body,
+    subtitle,
     data = {},
     sound = true,
   }: LocalNotificationPayload): Promise<string | null> => {
@@ -285,6 +464,7 @@ export const DeviceNotificationService = {
     }
 
     try {
+      await ensureAndroidChannels();
       const notificationId = await NotificationsModule.scheduleNotificationAsync({
         content: {
           title,
@@ -297,15 +477,14 @@ export const DeviceNotificationService = {
           // Android only — vibration pattern; ignored on iOS
           vibrate: [0, 250, 250, 250],
           // iOS only — subtitle line below title in the notification
-          subtitle: undefined,
+          ...(subtitle ? { subtitle } : {}),
           // Auto-dismiss on Android tap; iOS always auto-dismisses
           autoDismiss: true,
           sticky: false,
         },
-        // A1 Fix: `trigger: null` = fire immediately.
-        // Do NOT put channelId here — it belongs in content on Android,
-        // and iOS does not use channels at all.
-        trigger: null,
+        // Deliver now — on Android via the app's HIGH-importance "default" channel
+        // (lock screen PUBLIC, heads-up, sound). See immediateTrigger().
+        trigger: immediateTrigger(DEFAULT_CHANNEL_ID),
       });
       return notificationId;
     } catch (err: any) {
@@ -322,6 +501,7 @@ export const DeviceNotificationService = {
   triggerFollowUpNotification: async ({
     title,
     body,
+    subtitle,
     data = {},
   }: LocalNotificationPayload): Promise<string | null> => {
     if (!NotificationsModule || !NotificationsModule.scheduleNotificationAsync) {
@@ -329,6 +509,7 @@ export const DeviceNotificationService = {
     }
 
     try {
+      await ensureAndroidChannels();
       const notificationId = await NotificationsModule.scheduleNotificationAsync({
         content: {
           title,
@@ -337,10 +518,11 @@ export const DeviceNotificationService = {
           sound: 'default',
           priority: NotificationsModule.AndroidNotificationPriority?.MAX ?? 5,
           vibrate: [0, 500, 300, 500],
+          ...(subtitle ? { subtitle } : {}),
           autoDismiss: true,
           sticky: false,
         },
-        trigger: null,
+        trigger: immediateTrigger(FOLLOWUP_CHANNEL_ID),
       });
       return notificationId;
     } catch (err: any) {
@@ -364,7 +546,7 @@ export const DeviceNotificationService = {
   ): Promise<string | null> => {
     const key = payload.dedupeKey ?? `${payload.title}::${payload.body}`;
     if (DeviceNotificationService._shownNotificationIds.has(key)) {
-      console.log('[Notifications] Duplicate suppressed:', key);
+      console.log('[Notifications] Duplicate suppressed');
       return null;
     }
     DeviceNotificationService._shownNotificationIds.add(key);
@@ -373,70 +555,6 @@ export const DeviceNotificationService = {
       DeviceNotificationService._shownNotificationIds.delete(key);
     }, 5000);
     return DeviceNotificationService.triggerSystemNotification(payload);
-  },
-
-  /**
-   * Centralized route resolver from notification data payload.
-   * Works for both Expo push payloads (from backend) and local notifications.
-   * Maps notification type/entity to the correct in-app screen on both iOS and Android.
-   */
-  resolveNavigationRoute: (data?: Record<string, any>): string => {
-    if (!data) return '/admin/AdminNotification';
-
-    // Explicit route from the backend payload wins
-    if (typeof data.screen === 'string' && data.screen.startsWith('/admin/')) return data.screen;
-
-    const type = `${data.type || ''} ${data.relatedEntityType || data.entityType || ''}`.toLowerCase();
-    const rawId = data.entityId || data.relatedEntityId || data.leadId;
-    // Firebase data values arrive as strings; ignore empty / "0"
-    const entityId = rawId && String(rawId) !== '0' ? rawId : data.relatedEntityId || data.leadId || data.taskId || data.bookingId || data.quotationId || data.invoiceId || data.paymentId;
-
-    // 1. Leads & Follow-ups (FollowUpReminder, FollowUp, Overdue, Lead*)
-    if (type.includes('lead') || type.includes('followup') || type.includes('overdue') || data.leadId) {
-      if (entityId) return `/admin/leads/${entityId}`;
-      return '/admin/leads';
-    }
-
-    // 2. Tasks
-    if (type.includes('task') || data.taskId || data.followUpId) {
-      return '/admin/Tasks';
-    }
-
-    // 3. Bookings
-    if (type.includes('booking') || data.bookingId) {
-      if (entityId) return `/admin/SalesUnit/bookings/${entityId}`;
-      return '/admin/SalesUnit/bookings';
-    }
-
-    // 4. Quotations
-    if (type.includes('quotation') || data.quotationId) {
-      if (entityId) return `/admin/SalesUnit/quotation/${entityId}`;
-      return '/admin/SalesUnit/quotation';
-    }
-
-    // 5. Invoices
-    if (type.includes('invoice') || data.invoiceId) {
-      if (entityId) return `/admin/SalesUnit/invoice/${entityId}`;
-      return '/admin/SalesUnit/invoice';
-    }
-
-    // 6. Payments
-    if (type.includes('payment') || data.paymentId) {
-      return '/admin/SalesUnit/payments';
-    }
-
-    // 7. Properties
-    if (type.includes('property') || data.propertyId) {
-      return '/admin/properties';
-    }
-
-    // 8. Custom relative link if provided and valid
-    if (typeof data.link === 'string' && data.link.startsWith('/admin/')) {
-      return data.link;
-    }
-
-    // Default fallback
-    return '/admin/AdminNotification';
   },
 
   /**
@@ -453,6 +571,8 @@ export const DeviceNotificationService = {
     onForegroundReceive?: (notification: any) => void,
     onTapped?: () => void
   ) => {
+    navRouter = router;
+    onTappedCallback = onTapped;
     if (!NotificationsModule) {
       return { remove: () => {} };
     }
@@ -461,57 +581,37 @@ export const DeviceNotificationService = {
       if (!response || !response.notification) return;
 
       const identifier = response.notification.request?.identifier || '';
-      const now = Date.now();
 
-      // Each notification navigates at most once — cold-start lookup and the live listener can
-      // both report the same tap.
-      if (identifier && (handledResponseIds.has(identifier) ||
-          (identifier === lastHandledResponseId && now - lastHandledResponseTime < 1500))) {
-        return;
-      }
+      // Each notification opens at most once — the cold-start lookup and the live listener can both report
+      // the same tap.
+      if (identifier && handledResponseIds.has(identifier)) return;
       if (identifier) handledResponseIds.add(identifier);
-      lastHandledResponseId = identifier;
-      lastHandledResponseTime = now;
 
       // Don't let the OS replay this response on the next app launch
       try {
         NotificationsModule?.clearLastNotificationResponse?.();
       } catch { /* older SDKs */ }
 
-      const data = response.notification.request?.content?.data || {};
-      const targetRoute = DeviceNotificationService.resolveNavigationRoute(data);
-      console.log('[Notifications] Tap →', targetRoute, '| type:', data.type, '| entity:', data.entityId ?? data.relatedEntityId);
+      const data: NotificationPayload = response.notification.request?.content?.data || {};
+      console.log('[Notifications] Tap | type:', data.type, '| notification:', data.notificationId);
 
-      // Sync the in-app notification list (mark the matching row read)
-      const notificationId = Number(data.notificationId) || undefined;
-      const relatedEntityId = Number(data.entityId ?? data.relatedEntityId) || undefined;
-      if (notificationId || relatedEntityId) {
-        NotificationService.markReadFromPush({
-          notificationId,
-          type: data.type || undefined,
-          relatedEntityId: notificationId ? undefined : relatedEntityId,
-          relatedEntityType: data.relatedEntityType || data.entityType || undefined,
-        })
-          .then(() => onTapped?.())
-          .catch((e: any) => console.warn('[Notifications] mark-read failed:', e?.message));
-      }
-
-      try {
-        router.push(targetRoute as any);
-      } catch (navErr) {
-        console.warn('[Notifications] Navigation failed:', navErr);
+      if (navigationReady) {
+        openTapped(data);
+      } else {
+        // Cold start / signed out: open it once the user lands inside the app (see setNavigationReady)
+        pendingTap = data;
       }
     };
 
     // ── 1. Cold-start: app was completely killed, user tapped a notification ─
     // Works on both iOS and Android. The OS holds the last response in memory.
-    // We delay 600ms to let the navigation tree and auth state finish mounting.
+    // The route is queued until setNavigationReady(true) (splash + auth redirects done).
     if (NotificationsModule.getLastNotificationResponseAsync) {
       NotificationsModule.getLastNotificationResponseAsync()
         .then((response) => {
           if (response) {
             console.log('[Notifications] Cold-start notification detected (app launched from a tap)');
-            setTimeout(() => handleResponse(response), 600);
+            handleResponse(response);
           }
         })
         .catch((err) => {
@@ -535,7 +635,6 @@ export const DeviceNotificationService = {
     if (onForegroundReceive && NotificationsModule.addNotificationReceivedListener) {
       receiveSubscription = NotificationsModule.addNotificationReceivedListener((n: any) => {
         // The handler above already shows the banner — only refresh in-app data here (no second notification)
-        console.log('[Notifications] Received in foreground:', n?.request?.content?.title);
         onForegroundReceive(n);
       });
     }
@@ -546,5 +645,27 @@ export const DeviceNotificationService = {
         if (receiveSubscription?.remove) receiveSubscription.remove();
       },
     };
+  },
+
+  /**
+   * Call with `true` once a signed-in user is on an in-app (/admin or /superadmin) screen — i.e. after the
+   * splash screen and auth guard have finished their redirects — and `false` otherwise.
+   * A notification tapped before that (cold start, or while signed out) opens at this point.
+   */
+  setNavigationReady: (ready: boolean): void => {
+    navigationReady = ready;
+    if (!ready || !pendingTap) return;
+    // Let the redirect that just landed finish mounting before stacking the target on top
+    setTimeout(() => {
+      if (!navigationReady || !pendingTap) return; // signed out, or redirected again, in between
+      const data = pendingTap;
+      pendingTap = null;
+      openTapped(data);
+    }, 300);
+  },
+
+  /** Forget a held tap (e.g. on logout, so the next user doesn't open the previous user's record). */
+  clearPendingNavigation: (): void => {
+    pendingTap = null;
   },
 };

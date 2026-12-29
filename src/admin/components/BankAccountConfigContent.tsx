@@ -28,6 +28,8 @@ import {
   X,
   CheckCircle,
 } from 'lucide-react-native';
+import ScreenHeader from './ScreenHeader';
+import { usePermissions } from '../../authorization/hooks/usePermission';
 import {
   bankAccountService,
   BankAccount,
@@ -45,6 +47,12 @@ export default function BankAccountConfigContent() {
   const borderCol = adminTheme.border;
   const inputBg = adminTheme.inputBg || (isDark ? '#1e293b' : '#f8fafc');
   const brandColor = adminTheme.brand || '#8b5cf6';
+  // Web BankAccounts: add / edit / delete follow the role's Financial/BankAccounts permissions
+  const { isAdmin, can } = usePermissions();
+  const canCreateAccount = isAdmin || can('Create', '/admin/bankaccountconfig');
+  const canEditAccount = isAdmin || can('Edit', '/admin/bankaccountconfig');
+  const canDeleteAccount = isAdmin || can('Delete', '/admin/bankaccountconfig');
+  const ghostBtn = { flexDirection: 'row' as const, alignItems: 'center' as const, gap: 5, height: 32, paddingHorizontal: 10, borderRadius: 10, borderWidth: 1 };
   const { bottomSpacing } = useBottomNavSpacing();
 
   const [bankAccounts, setBankAccounts] = useState<BankAccount[]>([]);
@@ -214,239 +222,104 @@ export default function BankAccountConfigContent() {
 
   return (
     <View style={{ flex: 1, backgroundColor: bgColor }}>
-      {/* Top Header Bar */}
-      <View
-        style={{
-          paddingHorizontal: 16,
-          paddingVertical: 12,
-          backgroundColor: cardBg,
-          borderBottomWidth: 1,
-          borderBottomColor: borderCol,
-          flexDirection: 'row',
-          alignItems: 'center',
-          justifyContent: 'space-between',
-        }}
-      >
-        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12 }}>
-          <TouchableOpacity onPress={() => router.back()} style={{ padding: 4 }} activeOpacity={0.7}>
-            <ArrowLeft size={22} color={textColor} />
-          </TouchableOpacity>
-          <Text style={{ fontSize: 18, fontWeight: '700', color: textColor }}>Bank Accounts</Text>
-        </View>
+      {/* Shared header: back · title · + (web: Create permission) */}
+      <ScreenHeader
+        title="Bank Accounts"
+        subtitle={loading ? 'Company bank details' : `${bankAccounts.length} ${bankAccounts.length === 1 ? 'account' : 'accounts'}`}
+        actions={canCreateAccount ? [{ key: 'add', icon: Plus, label: 'Add bank account', primary: true, onPress: openAddModal }] : []}
+      />
 
-        <TouchableOpacity
-          onPress={openAddModal}
-          style={{
-            flexDirection: 'row',
-            alignItems: 'center',
-            backgroundColor: brandColor,
-            paddingHorizontal: 12,
-            paddingVertical: 8,
-            borderRadius: 8,
-            gap: 4,
-          }}
-          activeOpacity={0.8}
-        >
-          <Plus size={16} color="#fff" />
-          <Text style={{ color: '#fff', fontSize: 12, fontWeight: '700' }}>Add</Text>
-        </TouchableOpacity>
-      </View>
-
-      {/* Main List */}
       <ScrollView
-        contentContainerStyle={{ padding: 16, paddingBottom: bottomSpacing + 20 }}
+        contentContainerStyle={{ paddingHorizontal: 16, paddingTop: 4, paddingBottom: bottomSpacing + 20 }}
         showsVerticalScrollIndicator={false}
-        refreshControl={
-          <RefreshControl refreshing={refreshing} onRefresh={() => fetchBankAccounts(true)} colors={[brandColor]} />
-        }
+        refreshControl={<RefreshControl refreshing={refreshing} onRefresh={() => fetchBankAccounts(true)} colors={[brandColor]} tintColor={brandColor} />}
       >
         {loading ? (
           <View style={{ paddingVertical: 60, alignItems: 'center' }}>
             <ActivityIndicator size="large" color={brandColor} />
-            <Text style={{ marginTop: 12, color: subTextColor, fontSize: 13 }}>Loading accounts list...</Text>
           </View>
         ) : bankAccounts.length === 0 ? (
-          <View style={{ paddingVertical: 80, alignItems: 'center', gap: 12 }}>
-            <View
-              style={{
-                width: 64,
-                height: 64,
-                borderRadius: 32,
-                backgroundColor: isDark ? '#1e293b' : '#f1f5f9',
-                justifyContent: 'center',
-                alignItems: 'center',
-              }}
-            >
-              <Landmark size={32} color={subTextColor} />
-            </View>
-            <Text style={{ fontSize: 16, fontWeight: '700', color: textColor }}>No Bank Accounts Linked</Text>
-            <Text style={{ fontSize: 13, color: subTextColor, textAlign: 'center', paddingHorizontal: 40, lineHeight: 18 }}>
-              Link your organization bank account details to enable payout processing and track sales settlements.
+          <View style={{ padding: 28, alignItems: 'center', gap: 8, backgroundColor: cardBg, borderRadius: 16, borderWidth: 1, borderColor: borderCol }}>
+            <Landmark size={30} color={subTextColor} />
+            <Text style={{ fontSize: 15, fontWeight: '700', color: textColor }}>No bank accounts</Text>
+            <Text style={{ fontSize: 12, color: subTextColor, textAlign: 'center' }}>
+              Add your company bank account to show it on invoices and receipts.
             </Text>
-            <TouchableOpacity
-              onPress={openAddModal}
-              style={{
-                backgroundColor: brandColor,
-                paddingHorizontal: 18,
-                paddingVertical: 10,
-                borderRadius: 8,
-                marginTop: 10,
-              }}
-              activeOpacity={0.8}
-            >
-              <Text style={{ color: '#fff', fontWeight: '700', fontSize: 13 }}>Link Bank Account</Text>
-            </TouchableOpacity>
+            {canCreateAccount && (
+              <TouchableOpacity onPress={openAddModal} style={{ backgroundColor: brandColor, paddingHorizontal: 18, height: 42, borderRadius: 12, justifyContent: 'center', marginTop: 6 }} activeOpacity={0.8}>
+                <Text style={{ color: '#fff', fontWeight: '700', fontSize: 13 }}>Add bank account</Text>
+              </TouchableOpacity>
+            )}
           </View>
         ) : (
-          <View style={{ gap: 16 }}>
+          <View style={{ gap: 10 }}>
             {bankAccounts.map((account) => (
-              <View
-                key={account.id}
-                style={{
-                  backgroundColor: cardBg,
-                  borderRadius: 16,
-                  borderWidth: 1,
-                  borderColor: borderCol,
-                  overflow: 'hidden',
-                }}
-              >
-                <View
-                  style={{
-                    backgroundColor: account.isActive
-                      ? isDark
-                        ? `${brandColor}22`
-                        : `${brandColor}0a`
-                      : 'transparent',
-                    padding: 16,
-                    borderBottomWidth: 1,
-                    borderBottomColor: borderCol,
-                  }}
-                >
-                  <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 12 }}>
-                    <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
-                      <Landmark size={20} color={account.isActive ? brandColor : subTextColor} />
-                      <Text style={{ fontSize: 15, fontWeight: '700', color: textColor }}>
-                        {account.bankName}
-                      </Text>
-                    </View>
-                    <View
-                      style={{
-                        backgroundColor: account.isActive
-                          ? isDark
-                            ? `${brandColor}40`
-                            : `${brandColor}15`
-                          : isDark
-                            ? '#27272a'
-                            : '#e2e8f0',
-                        paddingHorizontal: 8,
-                        paddingVertical: 3,
-                        borderRadius: 6,
-                      }}
-                    >
-                      <Text
-                        style={{
-                          fontSize: 10,
-                          fontWeight: '700',
-                          color: account.isActive ? brandColor : subTextColor,
-                        }}
-                      >
-                        {account.accountType.toUpperCase()}
-                      </Text>
-                    </View>
+              <View key={account.id} style={{ backgroundColor: cardBg, borderRadius: 16, borderWidth: 1, borderColor: account.isActive ? textColor : borderCol, padding: 14 }}>
+                <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12 }}>
+                  <View style={{ width: 40, height: 40, borderRadius: 20, backgroundColor: inputBg, alignItems: 'center', justifyContent: 'center' }}>
+                    <Landmark size={18} color={textColor} />
                   </View>
-
-                  <Text
-                    style={{
-                      fontSize: 16,
-                      fontWeight: '700',
-                      color: textColor,
-                      letterSpacing: 1.5,
-                      marginBottom: 12,
-                    }}
-                  >
-                    {account.accountNumber.replace(/\d(?=\d{4})/g, '•')}
-                  </Text>
-
-                  <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'flex-end' }}>
-                    <View>
-                      <Text style={{ fontSize: 9, color: subTextColor, textTransform: 'uppercase', letterSpacing: 0.5, marginBottom: 2 }}>
-                        Account Holder
-                      </Text>
-                      <Text style={{ fontSize: 13, fontWeight: '600', color: textColor }}>
-                        {account.accountHolderName}
-                      </Text>
+                  <View style={{ flex: 1 }}>
+                    <Text style={{ fontSize: 15, fontWeight: '700', color: textColor }} numberOfLines={1}>{account.bankName}</Text>
+                    <Text style={{ fontSize: 12, color: subTextColor, marginTop: 2 }}>{account.accountType}{account.branchName ? ` · ${account.branchName}` : ''}</Text>
+                  </View>
+                  {account.isActive && (
+                    <View style={{ flexDirection: 'row', alignItems: 'center', gap: 5, paddingHorizontal: 9, paddingVertical: 4, borderRadius: 10, backgroundColor: inputBg }}>
+                      <View style={{ width: 6, height: 6, borderRadius: 3, backgroundColor: '#10b981' }} />
+                      <Text style={{ fontSize: 11, fontWeight: '700', color: textColor }}>Default</Text>
                     </View>
-                    <View style={{ alignItems: 'flex-end' }}>
-                      <Text style={{ fontSize: 9, color: subTextColor, textTransform: 'uppercase', letterSpacing: 0.5, marginBottom: 2 }}>
-                        IFSC Code
-                      </Text>
-                      <Text style={{ fontSize: 13, fontWeight: '600', color: textColor }}>
-                        {account.ifscCode}
-                      </Text>
-                    </View>
+                  )}
+                </View>
+
+                <Text style={{ fontSize: 16, fontWeight: '700', color: textColor, letterSpacing: 1.5, marginTop: 12 }}>
+                  {account.accountNumber.replace(/\d(?=\d{4})/g, '•')}
+                </Text>
+                <View style={{ flexDirection: 'row', marginTop: 10 }}>
+                  <View style={{ flex: 1 }}>
+                    <Text style={{ fontSize: 10, fontWeight: '700', color: subTextColor, letterSpacing: 0.3 }}>ACCOUNT HOLDER</Text>
+                    <Text style={{ fontSize: 13, fontWeight: '600', color: textColor, marginTop: 2 }} numberOfLines={1}>{account.accountHolderName}</Text>
+                  </View>
+                  <View style={{ alignItems: 'flex-end' }}>
+                    <Text style={{ fontSize: 10, fontWeight: '700', color: subTextColor, letterSpacing: 0.3 }}>IFSC</Text>
+                    <Text style={{ fontSize: 13, fontWeight: '600', color: textColor, marginTop: 2 }}>{account.ifscCode}</Text>
                   </View>
                 </View>
 
-                <View
-                  style={{
-                    flexDirection: 'row',
-                    justifyContent: 'space-between',
-                    alignItems: 'center',
-                    paddingHorizontal: 16,
-                    paddingVertical: 12,
-                  }}
-                >
-                  <View style={{ flex: 1, marginRight: 16 }}>
-                    <Text style={{ fontSize: 11, color: subTextColor }} numberOfLines={1}>
-                      Branch: {account.branchName || 'N/A'}
-                    </Text>
-                  </View>
-
-                  <View style={{ flexDirection: 'row', alignItems: 'center', gap: 14 }}>
-                    {account.isActive ? (
-                      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 4 }}>
-                        <ShieldCheck size={14} color="#10b981" />
-                        <Text style={{ fontSize: 11, fontWeight: '700', color: '#10b981' }}>Active default</Text>
-                      </View>
-                    ) : (
+                {(canEditAccount || canDeleteAccount) && (
+                  <View style={{ flexDirection: 'row', gap: 8, marginTop: 12, paddingTop: 12, borderTopWidth: 1, borderTopColor: borderCol }}>
+                    {canEditAccount && !account.isActive && (
                       <TouchableOpacity
                         onPress={async () => {
                           try {
-                            const updated = { ...account, isActive: true };
-                            const res = await bankAccountService.saveBankAccount(updated);
+                            const res = await bankAccountService.saveBankAccount({ ...account, isActive: true });
                             if (res && res.success) {
-                              Toast.show({
-                                type: 'success',
-                                text1: 'Default Account Changed',
-                                text2: `${account.bankName} is now the default account.`,
-                              });
+                              Toast.show({ type: 'success', text1: 'Default account changed', text2: `${account.bankName} is now the default.` });
                               fetchBankAccounts();
                             }
                           } catch (err: any) {
-                            Toast.show({
-                              type: 'error',
-                              text1: 'Error',
-                              text2: err.message || 'Failed to update status',
-                            });
+                            Toast.show({ type: 'error', text1: 'Error', text2: err?.response?.data?.message || err.message || 'Failed to update' });
                           }
                         }}
-                        activeOpacity={0.7}
+                        style={[ghostBtn, { borderColor: borderCol }]}
                       >
-                        <Text style={{ fontSize: 11, fontWeight: '600', color: brandColor }}>Set default</Text>
+                        <ShieldCheck size={13} color={textColor} />
+                        <Text style={{ fontSize: 12, fontWeight: '600', color: textColor }}>Set default</Text>
                       </TouchableOpacity>
                     )}
-
-                    <View style={{ width: 1, height: 16, backgroundColor: borderCol }} />
-
-                    <TouchableOpacity onPress={() => openEditModal(account)} activeOpacity={0.7}>
-                      <Edit3 size={16} color="#3b82f6" />
-                    </TouchableOpacity>
-
-                    <TouchableOpacity onPress={() => handleDelete(account.id, account.bankName)} activeOpacity={0.7}>
-                      <Trash2 size={16} color="#ef4444" />
-                    </TouchableOpacity>
+                    {canEditAccount && (
+                      <TouchableOpacity onPress={() => openEditModal(account)} style={[ghostBtn, { borderColor: borderCol }]}>
+                        <Edit3 size={13} color={textColor} />
+                        <Text style={{ fontSize: 12, fontWeight: '600', color: textColor }}>Edit</Text>
+                      </TouchableOpacity>
+                    )}
+                    {canDeleteAccount && (
+                      <TouchableOpacity onPress={() => handleDelete(account.id, account.bankName)} style={[ghostBtn, { borderColor: borderCol }]}>
+                        <Trash2 size={13} color="#ef4444" />
+                        <Text style={{ fontSize: 12, fontWeight: '600', color: '#ef4444' }}>Delete</Text>
+                      </TouchableOpacity>
+                    )}
                   </View>
-                </View>
+                )}
               </View>
             ))}
           </View>

@@ -18,14 +18,16 @@ import {
     ChevronDown,
     FileText,
     Building,
-    Calendar,
 } from 'lucide-react-native';
+import { DateField } from '../../../../components/DateTimeField';
+import { nowInCrm } from '../../../../utils/crmDateTime';
 import Toast from 'react-native-toast-message';
 import { useTheme } from '../../../../contexts/ThemeContext';
 import { getAdminTheme } from '../../../../theme/adminTheme';
 import { useGenerateInvoice } from '../../../../admin/hooks/useInvoices';
 import { useBookings } from '../../../../admin/hooks/useBookings';
 import { BookingItem } from '../../../../admin/models/BookingTypes';
+import { savedToast } from '../../../../utils/emailOutcome';
 
 const STATUS_OPTIONS = ['Generated', 'Sent', 'Paid', 'Partial', 'Overdue', 'Cancelled'];
 
@@ -100,7 +102,7 @@ export default function GenerateInvoiceScreen() {
     const theme = getAdminTheme(isDark);
 
     const [selectedBooking, setSelectedBooking] = useState<BookingItem | null>(null);
-    const [invoiceDate, setInvoiceDate] = useState(() => new Date().toISOString().split('T')[0]);
+    const [invoiceDate, setInvoiceDate] = useState(() => nowInCrm().date);
     const [dueDate, setDueDate] = useState(() => {
         const d = new Date();
         d.setDate(d.getDate() + 30);
@@ -157,7 +159,7 @@ export default function GenerateInvoiceScreen() {
 
         generateInvoiceMutation.mutate(payload, {
             onSuccess: (res: any) => {
-                Toast.show({ type: 'success', text1: 'Success', text2: res.message || 'Invoice generated successfully!' });
+                Toast.show(savedToast(res, 'Invoice generated'));
                 router.replace('/admin/SalesUnit/invoice');
             },
             onError: (err: any) => {
@@ -244,10 +246,7 @@ export default function GenerateInvoiceScreen() {
                                 <Text style={[styles.inputLabel, { color: theme.textSecondary }]}>
                                     Invoice Date <Text style={{ color: '#ef4444' }}>*</Text>
                                 </Text>
-                                <View style={[styles.inputRow, { backgroundColor: theme.inputBg, borderColor: theme.border }]}>
-                                    <TextInput style={[styles.textInput, { color: theme.textPrimary }]} placeholder="YYYY-MM-DD" placeholderTextColor={theme.textMuted} value={invoiceDate} onChangeText={setInvoiceDate} />
-                                    <Calendar size={14} color={theme.textSecondary} />
-                                </View>
+                                <DateField label="Invoice date" value={invoiceDate} onChange={setInvoiceDate} style={[styles.inputRow, { backgroundColor: theme.inputBg, borderColor: theme.border }]} />
                             </View>
                             <View style={{ flex: 1 }}>
                                 <Text style={[styles.inputLabel, { color: theme.textSecondary }]}>
@@ -266,10 +265,7 @@ export default function GenerateInvoiceScreen() {
                                 <Text style={[styles.inputLabel, { color: theme.textSecondary }]}>
                                     Due Date <Text style={{ color: '#ef4444' }}>*</Text>
                                 </Text>
-                                <View style={[styles.inputRow, { backgroundColor: theme.inputBg, borderColor: theme.border }]}>
-                                    <TextInput style={[styles.textInput, { color: theme.textPrimary }]} placeholder="YYYY-MM-DD" placeholderTextColor={theme.textMuted} value={dueDate} onChangeText={setDueDate} />
-                                    <Calendar size={14} color={theme.textSecondary} />
-                                </View>
+                                <DateField label="Due date" value={dueDate} onChange={setDueDate} style={[styles.inputRow, { backgroundColor: theme.inputBg, borderColor: theme.border }]} />
                             </View>
                             <View style={{ flex: 1 }}>
                                 <Text style={[styles.inputLabel, { color: theme.textSecondary }]}>Total Amount</Text>

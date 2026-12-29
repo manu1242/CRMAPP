@@ -6,6 +6,7 @@ import { SessionStorage } from '../auth/storage/SessionStorage';
 import { SecureStorage } from '../auth/storage/SecureStorage';
 import { useAuthStore } from '../auth/store/authStore';
 import { JwtService } from '../auth/services/JwtService';
+import { isAccessTokenExpired, isAccessTokenStale, refreshAccessToken, REFRESH_URL_FRAGMENT } from '../auth/services/TokenRefresher';
 import {
   getIsHandlingSessionExpiry,
   setIsHandlingSessionExpiry,
@@ -66,7 +67,8 @@ export const setupInterceptors = () => {
   // Request Interceptor: Attach bearer token
   axiosInstance.interceptors.request.use(
     async (config: InternalAxiosRequestConfig) => {
-      const token = await TokenStorage.getAccessToken();
+      if (config.explicitAuth) return config;
+      let token = await TokenStorage.getAccessToken();
 
       const url = config.url || '';
       const isAuthEndpoint = (
@@ -76,6 +78,18 @@ export const setupInterceptors = () => {
         url.includes('/account/resetpasswordwithtoken') ||
         url.includes('/account/resetpassword')
       );
+
+      // Renew the 8-hour access token just before it expires, so a long-lived ("Remember me") session
+      // never hits a 401 in the first place.
+      if (token && !isAuthEndpoint && !url.includes(REFRESH_URL_FRAGMENT) && isAccessTokenStale(token)) {
+        const outcome = await refreshAccessToken();
+        if (outcome === 'ok') {
+          token = await TokenStorage.getAccessToken();
+        } else if (outcome === 'rejected' && isAccessTokenExpired(token) && useAuthStore.getState().isAuthenticated) {
+          await triggerSessionExpired();
+          return Promise.reject(new Error('Session expired'));
+        }
+      }
 
       if (token && !isAuthEndpoint) {
         config.headers = config.headers || {};
@@ -137,6 +151,7 @@ export const setupInterceptors = () => {
       return response;
     },
     async (error: any) => {
+      if (error?.config?.explicitAuth) return Promise.reject(error);
       const status = error?.response?.status;
       const url = error?.config?.url || 'unknown endpoint';
 
@@ -145,6 +160,8 @@ export const setupInterceptors = () => {
         if (__DEV__) {
           console.warn(`[API] 401 Unauthorized: ${url}`);
         }
+        // The refresh call itself: refreshAccessToken() decides what its answer means
+        if (String(url).includes(REFRESH_URL_FRAGMENT)) return Promise.reject(error);
 
         // Optional or action endpoints where 401 is an action/route/permissions issue, NOT session expiry:
         const NON_SESSION_EXPIRING_ENDPOINTS = [
@@ -176,16 +193,45 @@ export const setupInterceptors = () => {
           console.warn(`[AUTH DIAGNOSE] Non-optional 401 — url: ${url} | isAuthenticated: ${isAuthenticated}`);
         }
 
-        // Verify if token is actually expired via JWT exp claim before wiping session
-        const currentToken = await TokenStorage.getAccessToken();
-        const isTokenActuallyExpired = currentToken ? JwtService.isTokenExpired(currentToken) : true;
+        const original = error?.config;
+        // Already replayed with a new token and still refused: this endpoint's own answer, not an expired session
+        if (!original || original._authRetried) return Promise.reject(error);
 
-        if (isAuthenticated && isTokenActuallyExpired) {
-          await triggerSessionExpired();
-        } else if (isAuthenticated && !isTokenActuallyExpired) {
-          if (__DEV__) console.warn(`[AUTH] 401 received on ${url} but JWT token is still unexpired. Skipping session wipe.`);
-        } else {
-          if (__DEV__) console.log(`[AUTH] 401 on ${url} — user already unauthenticated, skipping expiry`);
+        const replay = async () => {
+          original._authRetried = true;
+          const fresh = await TokenStorage.getAccessToken();
+          if (original.headers?.set) original.headers.set('Authorization', `Bearer ${fresh}`);
+          else original.headers = { ...(original.headers || {}), Authorization: `Bearer ${fresh}` };
+          return axiosInstance(original);
+        };
+
+        // Another request renewed the token while this one was on its way: just send it again
+        const currentToken = await TokenStorage.getAccessToken();
+        const sentWith = String(original.headers?.Authorization || '').replace(/^Bearer /, '');
+        if (currentToken && sentWith && sentWith !== currentToken) return replay();
+
+        // Server refused the access token (expired, or issued before a server change) → renew it once with the
+        // refresh token and replay the request.
+        const hasRefreshToken = !!(await TokenStorage.getRefreshToken());
+        const outcome = hasRefreshToken ? await refreshAccessToken() : 'unavailable';
+        if (outcome === 'ok') return replay();
+
+        // Only a refused refresh token, or an expired token with nothing to renew it, ends the session.
+        // Couldn't reach the server → keep the user signed in and let the caller retry later.
+        if (outcome === 'rejected' || (!hasRefreshToken && isAccessTokenExpired(currentToken))) {
+          error.sessionEnded = true;
+          if (isAuthenticated) await triggerSessionExpired();
+        }
+        return Promise.reject(error);
+      }
+
+      // 1b. Web lead-inactivity guard: the agent owes a reason for an idle lead → open the global prompt
+      if (status === 409 && error?.response?.data?.reasonRequired) {
+        try {
+          // eslint-disable-next-line @typescript-eslint/no-require-imports
+          require('../store/inactivityReasonStore').useInactivityReasonStore.getState().open(error.response.data);
+        } catch {
+          /* ignore */
         }
         return Promise.reject(error);
       }
@@ -194,6 +240,16 @@ export const setupInterceptors = () => {
       if (status === 403) {
         if (__DEV__) {
           console.warn(`[API] 403 Forbidden: ${url}`);
+        }
+        // The server refused for lack of a web permission → reload permissions now, so the menu hides
+        // the link immediately (required lazily to avoid an import cycle with the auth/permission stores)
+        if (!String(url).includes('/profile/permissions')) {
+          try {
+            // eslint-disable-next-line @typescript-eslint/no-require-imports
+            require('../authorization/permissionSync').syncPermissionsNow(true);
+          } catch {
+            /* ignore */
+          }
         }
         return Promise.reject(error);
       }

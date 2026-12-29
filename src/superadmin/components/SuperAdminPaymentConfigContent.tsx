@@ -18,6 +18,7 @@ import AppFooter from '../../auth/components/AppFooter';
 import { apiClient } from '../../api/apiClient';
 import { API_ENDPOINTS } from '../../api/endpoints';
 import { useBottomNavSpacing } from '../../hooks/useBottomNavSpacing';
+import PasswordInput from '../../auth/components/PasswordInput';
 
 interface PaymentConfig {
   razorpayKeyId: string;
@@ -47,9 +48,6 @@ export default function SuperAdminPaymentConfigContent() {
   const [saving, setSaving] = useState(false);
   const [config, setConfig] = useState<PaymentConfig>(emptyConfig);
   const [activeTab, setActiveTab] = useState<GatewayTab>('Razorpay');
-  const [showRazorpaySecret, setShowRazorpaySecret] = useState(false);
-  const [showCashfreeSecret, setShowCashfreeSecret] = useState(false);
-  const [showWebhook, setShowWebhook] = useState(false);
 
   // Theme
   const bgColor = isDark ? '#161616' : '#FFFFFF';
@@ -128,7 +126,7 @@ export default function SuperAdminPaymentConfigContent() {
       behavior={Platform.OS === 'ios' ? 'padding' : undefined}
       style={{ flex: 1, backgroundColor: bgColor }}
     >
-      <ScrollView
+      <ScrollView keyboardShouldPersistTaps="handled"
         style={{ flex: 1 }}
         contentContainerStyle={{ paddingHorizontal: 16, paddingTop: 16, paddingBottom: bottomSpacing + 20, flexGrow: 1 }}
         showsVerticalScrollIndicator={false}
@@ -270,10 +268,7 @@ export default function SuperAdminPaymentConfigContent() {
                   paddingHorizontal: 14,
                   height: 46,
                 }}>
-                  <TextInput
-                    autoCapitalize="none"
-                    autoCorrect={false}
-                    secureTextEntry={!showRazorpaySecret}
+                  <PasswordInput
                     style={{
                       flex: 1,
                       color: textColor,
@@ -284,14 +279,9 @@ export default function SuperAdminPaymentConfigContent() {
                     onChangeText={v => updateField('razorpayKeySecret', v)}
                     placeholder="Enter Key Secret"
                     placeholderTextColor={isDark ? '#71717a' : '#a1a1aa'}
+                    containerStyle={{ flex: 1 }}
+                    subject="Razorpay key secret"
                   />
-                  <TouchableOpacity onPress={() => setShowRazorpaySecret(s => !s)} style={{ padding: 4 }}>
-                    <Ionicons
-                      name={showRazorpaySecret ? 'eye-off-outline' : 'eye-outline'}
-                      size={16}
-                      color={labelColor}
-                    />
-                  </TouchableOpacity>
                 </View>
                 <Text style={{ fontSize: 11, color: labelColor, marginTop: 5 }}>
                   Stored securely on backend and masked in responses
@@ -327,10 +317,7 @@ export default function SuperAdminPaymentConfigContent() {
                   paddingHorizontal: 14,
                   height: 46,
                 }}>
-                  <TextInput
-                    autoCapitalize="none"
-                    autoCorrect={false}
-                    secureTextEntry={!showWebhook}
+                  <PasswordInput
                     style={{
                       flex: 1,
                       color: textColor,
@@ -341,14 +328,9 @@ export default function SuperAdminPaymentConfigContent() {
                     onChangeText={v => updateField('razorpayWebhookSecret', v)}
                     placeholder="Enter Webhook Secret"
                     placeholderTextColor={isDark ? '#71717a' : '#a1a1aa'}
+                    containerStyle={{ flex: 1 }}
+                    subject="webhook secret"
                   />
-                  <TouchableOpacity onPress={() => setShowWebhook(s => !s)} style={{ padding: 4 }}>
-                    <Ionicons
-                      name={showWebhook ? 'eye-off-outline' : 'eye-outline'}
-                      size={16}
-                      color={labelColor}
-                    />
-                  </TouchableOpacity>
                 </View>
               </View>
             </View>
@@ -403,10 +385,7 @@ export default function SuperAdminPaymentConfigContent() {
                   paddingHorizontal: 14,
                   height: 46,
                 }}>
-                  <TextInput
-                    autoCapitalize="none"
-                    autoCorrect={false}
-                    secureTextEntry={!showCashfreeSecret}
+                  <PasswordInput
                     style={{
                       flex: 1,
                       color: textColor,
@@ -417,14 +396,9 @@ export default function SuperAdminPaymentConfigContent() {
                     onChangeText={v => updateField('cashfreeSecretKey', v)}
                     placeholder="Enter Cashfree Secret Key"
                     placeholderTextColor={isDark ? '#71717a' : '#a1a1aa'}
+                    containerStyle={{ flex: 1 }}
+                    subject="Cashfree secret key"
                   />
-                  <TouchableOpacity onPress={() => setShowCashfreeSecret(s => !s)} style={{ padding: 4 }}>
-                    <Ionicons
-                      name={showCashfreeSecret ? 'eye-off-outline' : 'eye-outline'}
-                      size={16}
-                      color={labelColor}
-                    />
-                  </TouchableOpacity>
                 </View>
               </View>
             </View>

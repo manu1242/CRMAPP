@@ -16,6 +16,9 @@ import {
 import { useRouter } from 'expo-router';
 import Toast from 'react-native-toast-message';
 import * as ImagePicker from 'expo-image-picker';
+import { optimizePickerResult } from '../../../utils/imageOptimizer';
+
+import { photoLibraryAccess } from '../../../utils/photoLibraryAccess';
 import { useTheme } from '../../../contexts/ThemeContext';
 import { getAdminTheme } from '../../../theme/adminTheme';
 import {
@@ -34,8 +37,10 @@ import {
   Info,
   CheckCircle,
 } from 'lucide-react-native';
+import { usePermissions } from '../../../authorization/hooks/usePermission';
 
 export default function TestimonialScreen() {
+  const { canCreate, canEdit, canDelete } = usePermissions();
   const router = useRouter();
   const { isDark } = useTheme();
   const adminTheme = getAdminTheme(isDark);
@@ -95,19 +100,19 @@ export default function TestimonialScreen() {
 
   const handlePickPhoto = async () => {
     try {
-      const permission = await ImagePicker.requestMediaLibraryPermissionsAsync();
+      const permission = await photoLibraryAccess();
       if (!permission.granted) {
         Alert.alert('Permission Denied', 'Gallery permission is required to upload testimonials photo.');
         return;
       }
 
-      const result = await ImagePicker.launchImageLibraryAsync({
+      const result = await optimizePickerResult(await ImagePicker.launchImageLibraryAsync({
         mediaTypes: ['images'],
         allowsEditing: true,
         aspect: [1, 1],
         quality: 0.7,
         base64: true,
-      });
+      }));
 
       if (!result.canceled && result.assets && result.assets.length > 0) {
         const asset = result.assets[0];
@@ -275,6 +280,7 @@ export default function TestimonialScreen() {
           <Text style={{ fontSize: 18, fontWeight: '700', color: textColor }}>Testimonials</Text>
         </View>
 
+        {canCreate('Settings/Testimonials') && (
         <TouchableOpacity
           onPress={openAddModal}
           style={{
@@ -290,6 +296,7 @@ export default function TestimonialScreen() {
           <Plus size={16} color="#fff" />
           <Text style={{ color: '#fff', fontSize: 12, fontWeight: '700' }}>Add</Text>
         </TouchableOpacity>
+        )}
       </View>
 
       {/* Main List */}
@@ -370,12 +377,16 @@ export default function TestimonialScreen() {
                   </View>
 
                   <View style={{ flexDirection: 'row', gap: 8 }}>
+                    {canEdit('Settings/Testimonials') && (
                     <TouchableOpacity onPress={() => openEditModal(item)} style={{ padding: 4 }}>
                       <Edit3 size={18} color="#3b82f6" />
                     </TouchableOpacity>
+                    )}
+                    {canDelete('Settings/Testimonials') && (
                     <TouchableOpacity onPress={() => handleDelete(item.testimonialId, item.name)} style={{ padding: 4 }}>
                       <Trash2 size={18} color="#ef4444" />
                     </TouchableOpacity>
+                    )}
                   </View>
                 </View>
 

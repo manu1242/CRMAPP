@@ -3,26 +3,23 @@ import { API_ENDPOINTS } from '../../api/endpoints';
 import { ApiResponse } from '../models/QuoatationTypes';
 import {
   AgentTrackingData,
+  AgentTrackingFilters,
   AssignAgentLeadPayload,
 } from '../models/AgentTrackingTypes';
 
 /**
- * Fetch agent lead tracking data (scoped agents, lead counts, and detailed leads).
- * Matches web LeadsController.AgentTracking behavior.
+ * Fetch agent lead tracking data (scoped agents, stats, filter options and leads).
+ * Backend: Controllers/Api/AgentTrackingApiController.cs (web LeadsController.AgentTracking).
  */
-export async function getAgentLeadTracking(
-  executiveId?: number,
-  search?: string,
-  stage?: string,
-  page: number = 1,
-  pageSize: number = 20
-): Promise<ApiResponse<AgentTrackingData>> {
-  // Backend: Controllers/Api/AgentTrackingApiController.cs (web LeadsController.AgentTracking)
-  let url = `${API_ENDPOINTS.LEADS.AGENT_TRACKING}?page=${page}&pageSize=${pageSize}`;
-  if (executiveId) url += `&executiveId=${executiveId}`;
-  if (search) url += `&search=${encodeURIComponent(search)}`;
-  if (stage && stage !== 'All') url += `&stage=${encodeURIComponent(stage)}`;
-  return apiClient.get<ApiResponse<AgentTrackingData>>(url);
+export async function getAgentLeadTracking(f: AgentTrackingFilters): Promise<ApiResponse<AgentTrackingData>> {
+  const qs = new URLSearchParams({ page: String(f.page ?? 1), pageSize: String(f.pageSize ?? 20) });
+  if (f.executiveId) qs.append('executiveId', String(f.executiveId));
+  if (f.search) qs.append('search', f.search);
+  if (f.stage && f.stage !== 'All') qs.append('stage', f.stage);
+  if (f.source && f.source !== 'All') qs.append('source', f.source);
+  if (f.createdFrom) qs.append('createdFrom', f.createdFrom);
+  if (f.createdTo) qs.append('createdTo', f.createdTo);
+  return apiClient.get<ApiResponse<AgentTrackingData>>(`${API_ENDPOINTS.LEADS.AGENT_TRACKING}?${qs.toString()}`);
 }
 
 /**

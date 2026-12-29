@@ -163,10 +163,20 @@ export default function BookingDetailScreen() {
                         .filter(Boolean)
                         .map((row, i) => (
                             <View key={i} style={{ marginTop: i === 0 ? 0 : 6 }}>
-                                <Text style={{ color: theme.textSecondary, fontSize: 13 }}>
-                                    <Text style={{ color: theme.textPrimary, fontWeight: '600' }}>{row!.label}: </Text>
-                                    {row!.value ?? 'N/A'}
-                                </Text>
+                                {/* Web: the client (lead) name opens the lead's details */}
+                                {row!.label === 'Client' && booking.leadId ? (
+                                    <TouchableOpacity onPress={() => router.push(`/admin/leads/${booking.leadId}` as any)} accessibilityLabel={`Open lead ${row!.value ?? ''}`}>
+                                        <Text style={{ color: theme.textSecondary, fontSize: 13 }}>
+                                            <Text style={{ color: theme.textPrimary, fontWeight: '600' }}>{row!.label}: </Text>
+                                            <Text style={{ color: theme.brand, fontWeight: '700', textDecorationLine: 'underline' }}>{row!.value ?? 'N/A'}</Text>
+                                        </Text>
+                                    </TouchableOpacity>
+                                ) : (
+                                    <Text style={{ color: theme.textSecondary, fontSize: 13 }}>
+                                        <Text style={{ color: theme.textPrimary, fontWeight: '600' }}>{row!.label}: </Text>
+                                        {row!.value ?? 'N/A'}
+                                    </Text>
+                                )}
                             </View>
                         ))}
                 </View>

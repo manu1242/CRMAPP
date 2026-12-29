@@ -19,6 +19,7 @@ import {
   Bot,
   Globe,
   Bell,
+  Megaphone,
   Building2,
   ChevronRight,
   X,
@@ -28,7 +29,7 @@ import { useTheme } from '../../contexts/ThemeContext';
 import { getSuperAdminTheme } from '../../theme/adminTheme';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { triggerHaptic } from '../../utils/haptics';
-import { resetNavigationLock } from '../../navigation/safeNavigation';
+import { goHome } from '../../navigation/safeNavigation';
 
 export type SuperAdminActiveTab =
   | 'dashboard'
@@ -69,21 +70,11 @@ const BottomNav = React.memo(({ active }: BottomNavProps) => {
         segments[0] === 'superadmin' &&
         segments[1]?.toLowerCase() === 'dashboard');
 
-    if (active === 'dashboard') {
-      if (isActualDashboard) {
-        return;
-      }
-      resetNavigationLock();
-      if (router.canGoBack()) {
-        router.back();
-      } else {
-        router.navigate('/superadmin/dashboard');
-      }
-      return;
-    }
+    if (isActualDashboard) return;
 
-    router.navigate('/superadmin/dashboard');
-  }, [router, active, pathname, segments]);
+    // Home goes straight to the dashboard, clearing every screen stacked above it
+    goHome('/superadmin/dashboard');
+  }, [pathname, segments]);
 
   const navigateToTenants = useCallback(() => {
     triggerHaptic('selection');
@@ -134,6 +125,12 @@ const BottomNav = React.memo(({ active }: BottomNavProps) => {
     triggerHaptic('selection');
     setIsMoreMenuVisible(false);
     router.navigate('/superadmin/notifications' as any);
+  }, [router]);
+
+  const navigateToAdvertisements = useCallback(() => {
+    triggerHaptic('selection');
+    setIsMoreMenuVisible(false);
+    router.navigate('/superadmin/advertisements' as any);
   }, [router]);
 
   const isMoreActive =
@@ -447,6 +444,43 @@ const BottomNav = React.memo(({ active }: BottomNavProps) => {
                       </Text>
                       <Text style={[styles.menuDesc, { color: superTheme.textSecondary }]}>
                         Platform alerts, registrations & activity feeds
+                      </Text>
+                    </View>
+                    <ChevronRight size={18} color={superTheme.textMuted} />
+                  </TouchableOpacity>
+
+                  {/* Item 4: Advertisements */}
+                  <TouchableOpacity
+                    onPress={navigateToAdvertisements}
+                    activeOpacity={0.7}
+                    style={[
+                      styles.menuItem,
+                      {
+                        backgroundColor: isDark
+                          ? 'rgba(131, 92, 238, 0.08)'
+                          : 'rgba(131, 92, 238, 0.05)',
+                        borderColor: isDark ? 'rgba(131, 92, 238, 0.3)' : 'rgba(131, 92, 238, 0.2)',
+                      },
+                    ]}
+                  >
+                    <View
+                      style={[
+                        styles.menuIconWrap,
+                        {
+                          backgroundColor: isDark
+                            ? 'rgba(131, 92, 238, 0.2)'
+                            : 'rgba(131, 92, 238, 0.12)',
+                        },
+                      ]}
+                    >
+                      <Megaphone size={22} color="#835CEE" />
+                    </View>
+                    <View style={styles.menuInfo}>
+                      <Text style={[styles.menuTitle, { color: superTheme.textPrimary }]}>
+                        Advertisements
+                      </Text>
+                      <Text style={[styles.menuDesc, { color: superTheme.textSecondary }]}>
+                        Promotions shown to company users on web and app
                       </Text>
                     </View>
                     <ChevronRight size={18} color={superTheme.textMuted} />

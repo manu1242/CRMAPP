@@ -20,6 +20,8 @@ import { getAdminTheme, getSuperAdminTheme } from '../../theme/adminTheme';
 import { useBrandingQuery } from '../../admin/hooks/useBranding';
 import { BrandingService } from '../../admin/services/BrandingService';
 import { resetNavigationLock } from '../../navigation/safeNavigation';
+import { usePermissionStore } from '../../authorization/store/permissionStore';
+import { roleLabel } from '../../utils/roleLabel';
 
 interface UserMenuModalProps {
   isOpen: boolean;
@@ -46,7 +48,8 @@ export default function UserMenuModal({ isOpen, onClose, isSuperAdmin = false }:
 
   const username = user?.username || (isSuperAdmin ? 'Super Admin' : 'Admin User');
   const initial = username.trim().charAt(0).toUpperCase() || (isSuperAdmin ? 'S' : 'A');
-  const role = user?.role || (isSuperAdmin ? 'superadmin' : 'admin');
+  const syncedRole = usePermissionStore((state) => state.myPermissions?.role);
+  const role = roleLabel(isSuperAdmin ? 'superadmin' : syncedRole || user?.role);
   const tenantName = user?.tenantName;
 
   const { data: branding } = useBrandingQuery();

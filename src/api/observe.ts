@@ -1,4 +1,4 @@
-import { ComponentType } from 'react';
+import { ComponentType, useCallback, useEffect, useRef } from 'react';
 import { NativeModules } from 'react-native';
 
 // EAS Observe requires the native module 'ExpoAppMetrics' to be present in the binary.
@@ -45,31 +45,39 @@ export function wrapObserveRoot<T extends ComponentType<any>>(Component: T): T {
   return Component;
 }
 
+type MarkInteractive = (() => void) | null;
+
+/**
+ * expo-observe's hook when its native module is present, otherwise a no-op hook. Chosen ONCE at module load,
+ * so every render calls the same hooks in the same order.
+ */
+const useObserveMarker: () => MarkInteractive = useObserveHook
+  ? () => useObserveHook().markInteractive ?? null
+  : () => null;
+
 /**
  * Hook to signal that a route is fully interactive for the user.
  * Automatically acts as a no-op fallback when running inside Expo Go or if native modules are missing.
+ *
+ * The returned `markInteractive` keeps the SAME identity for the component's lifetime. Screens call it from
+ * `useEffect(..., [markInteractive])`; a new function on every render re-ran that effect on every render
+ * (expo-observe's own function also changes whenever the route info changes), which looped forever on the
+ * login screen after logout while the dashboard was still mounted underneath ("Maximum update depth exceeded").
  */
 export function useSafeObserve() {
-  if (useObserveHook) {
-    try {
-      const { markInteractive } = useObserveHook();
-      return {
-        markInteractive: () => {
-          try {
-            markInteractive();
-          } catch (err) {
-            console.warn('[EAS Observe] markInteractive failed:', err);
-          }
-        },
-      };
-    } catch (err) {
-      console.warn('[EAS Observe] useObserve hook initialization failed:', err);
-    }
-  }
+  const marker = useObserveMarker();
+  const latest = useRef<MarkInteractive>(marker);
+  useEffect(() => {
+    latest.current = marker;
+  }, [marker]);
 
-  return {
-    markInteractive: () => {
-      // No-op fallback
-    },
-  };
+  const markInteractive = useCallback(() => {
+    try {
+      latest.current?.();
+    } catch (err) {
+      console.warn('[EAS Observe] markInteractive failed:', err);
+    }
+  }, []);
+
+  return { markInteractive };
 }

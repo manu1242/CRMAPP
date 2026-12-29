@@ -1,4 +1,5 @@
-import { startPermissionSync, syncPermissionsNow } from '../authorization/permissionSync';
+import { startPermissionSync, syncPermissionsNow, checkPermissionsVersion } from '../authorization/permissionSync';
+import { startPermissionCache } from '../authorization/permissionCache';
 import 'react-native-gesture-handler';
 import React, { useEffect, useRef } from 'react';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
@@ -38,16 +39,22 @@ SplashScreen.preventAutoHideAsync();
 // Configure TanStack onlineManager with NetInfo listener for network state changes
 onlineManager.setEventListener((setOnline) => {
   return NetInfo.addEventListener((state) => {
-    setOnline(!!state.isConnected);
+    // Connected to Wi-Fi/mobile but no real internet (captive portal, dead signal) → pause queries instead of
+    // letting each one wait for the timeout and retry. null reachability = unknown yet → assume online.
+    setOnline(state.isConnected !== false && state.isInternetReachable !== false);
   });
 });
 
 // Restore persisted cache on app start
 QueryPersister.restoreCache(queryClient);
 
-// Subscribe to cache changes to persist data
+// Persist the cache at most every 30s while in use, and right away when the app goes to the background.
+// (Saving on every cache event serialised the whole cache every 2s and caused jank on low-end Android.)
 queryClient.getQueryCache().subscribe(() => {
   QueryPersister.saveCache(queryClient);
+});
+AppState.addEventListener('change', (state) => {
+  if (state === 'background' || state === 'inactive') QueryPersister.flush(queryClient);
 });
 
 // Custom Toast configuration with multi-line message support
@@ -151,17 +158,9 @@ function AuthGuardLayout() {
     const role = user?.role?.trim()?.toLowerCase();
 
     if (isAuthenticated && inPublicRoute) {
-      // User is logged in but on a public/auth screen — send to dashboard
-      if (role === 'superadmin') {
-        router.replace('/superadmin/dashboard');
-      } else if (role === 'partner') {
-        router.replace('/admin/PartnerDashboard');
-      } else if (role || isImpersonating) {
-        // Any tenant role (Admin, Manager, Agent, Sales, custom roles)
-        router.replace('/admin/dashboard');
-      } else {
-        router.replace('/select-workspace');
-      }
+      // Signed in but on a public/auth screen → the web's landing page for the role
+      // (Admin → dashboard, Partner → leads, staff → My Targets; see postLoginRoute)
+      router.replace((!role && isImpersonating ? '/admin/dashboard' : postLoginRoute(user)) as any);
     } else if (!isAuthenticated && !inPublicRoute) {
       // User is not logged in but on a protected screen — send to login
       router.replace('/main-login');
@@ -203,6 +202,7 @@ import SuperAdminBottomNav from '../superadmin/components/BottomNav';
 import AdminHeader from '../admin/components/Header';
 import AdminBottomNav from '../admin/components/BottomNav';
 import { BottomMenuSheet } from '../admin/components/BottomMenuSheet';
+import { postLoginRoute } from '../auth/utils/postLoginRoute';
 import { checkHeaderVisibility } from '../config/headerVisibility';
 import { View, StatusBar, Text, TouchableOpacity, Alert, Modal, ActivityIndicator, Platform, AppState } from 'react-native';
 import * as SystemUI from 'expo-system-ui';
@@ -210,11 +210,14 @@ import { NavigationBar } from 'expo-navigation-bar';
 import { LogOut } from 'lucide-react-native';
 import { getAdminTheme, getSuperAdminTheme } from '../theme/adminTheme';
 import { SafeAreaView } from 'react-native-safe-area-context';
+import { renewSessionInUse } from '../auth/services/TokenRefresher';
 import { otaService } from '../Services/ota/otaService';
 import { remoteConfigService } from '../Services/ota/remoteConfigService';
 import { UpdateBanner } from '../components/ota/UpdateBanner';
 import { MaintenanceModal } from '../components/ota/MaintenanceModal';
 import { ForceUpdateModal } from '../components/ota/ForceUpdateModal';
+import InactivityReasonModal from '../components/InactivityReasonModal';
+import PromotionPopup from '../promotions/PromotionPopup';
 
 
 
@@ -249,32 +252,10 @@ function InnerLayout() {
   // Determine header visibility using centralized configuration
   let isHeaderVisible = checkHeaderVisibility(path);
 
-  // Direct safe overrides to prevent caching and guarantee visibility on index pages
+  // Direct overrides. Sales Unit lists (Quotations/Bookings/Invoices/Payments) draw their own
+  // ScreenHeader, so the app header stays hidden there via headerVisibility.ts — no override.
+  // User Management lists also draw their own ScreenHeader (hidden via headerVisibility.ts).
   const normalizedPath = path.toLowerCase().trim();
-  if (
-    normalizedPath.includes('admin/salesunit/bookings') &&
-    !normalizedPath.includes('/[id]') &&
-    !normalizedPath.includes('/createbooking')
-  ) {
-    isHeaderVisible = true;
-  }
-  if (
-    normalizedPath.includes('admin/salesunit/invoice') &&
-    !normalizedPath.includes('/[id]') &&
-    !normalizedPath.includes('/generateinvoice')
-  ) {
-    isHeaderVisible = true;
-  }
-  if (
-    normalizedPath.includes('admin/salesunit/payments')
-  ) {
-    isHeaderVisible = true;
-  }
-  if (
-    normalizedPath.includes('admin/usemanagement/manageusers')
-  ) {
-    isHeaderVisible = true;
-  }
   if (normalizedPath.includes('payout')) {
     isHeaderVisible = false;
   }
@@ -325,14 +306,29 @@ function InnerLayout() {
     };
   }, [router]);
 
+  // A tapped notification opens only once a signed-in user is inside the app — on a cold start
+  // the splash screen / auth guard redirect to the dashboard first and would otherwise wipe it.
+  const notificationNavReady = isAuthenticated && !isLoading && ['admin', 'superadmin'].includes(segments[0] as string);
+  useEffect(() => {
+    DeviceNotificationService.setNavigationReady(notificationNavReady);
+  }, [notificationNavReady]);
+
   // Keep permissions in sync with the web's Role Management (foreground + every few minutes).
   // Admin-side users only — SuperAdmin is not role-managed.
   const syncRole = (user?.role || '').toLowerCase();
   useEffect(() => {
     if (!isAuthenticated || !syncRole || syncRole === 'superadmin') return;
+    startPermissionCache(); // next launch opens instantly with the right menu (see permissionCache.ts)
     syncPermissionsNow(true);
     return startPermissionSync();
   }, [isAuthenticated, syncRole]);
+
+  // Every screen change re-checks the web's permission fingerprint (cheap), so a permission changed
+  // on the web applies as soon as the user moves around the app — not only on the 10 s poll.
+  useEffect(() => {
+    if (!isAuthenticated || !syncRole || syncRole === 'superadmin') return;
+    checkPermissionsVersion();
+  }, [pathname, isAuthenticated, syncRole]);
 
   // Ensure push notification registration is synced with backend upon authentication (Android + iOS)
   useEffect(() => {
@@ -372,8 +368,8 @@ function InnerLayout() {
 
   const isPublicRoute = ['login', 'main-login', 'register', 'forgot-password', 'reset-password', 'index', '', 'privacy', 'refund-policy', 'terms'].includes(segments[0] as string) || segments[0] === undefined;
 
-  let activeTab: 'dashboard' | 'tenants' | 'inquiries' | 'subscriptions' | 'profile' | 'chatbot' | 'pending-properties' = 'dashboard';
-  let adminActiveTab: 'dashboard' | 'attendance' | 'settings' | 'profile' | 'none' = 'dashboard';
+  let activeTab: 'dashboard' | 'tenants' | 'inquiries' | 'subscriptions' | 'profile' | 'more' | 'chatbot' | 'pending-properties' = 'dashboard';
+  let adminActiveTab: 'dashboard' | 'attendance' | 'leads' | 'settings' | 'profile' | 'none' = 'dashboard';
 
   if (path.includes('superadmin/dashboard')) {
     activeTab = 'dashboard';
@@ -381,6 +377,8 @@ function InnerLayout() {
     activeTab = 'tenants';
   } else if (path.includes('superadmin/chatbot')) {
     activeTab = 'chatbot';
+  } else if (path.includes('superadmin/advertisements')) {
+    activeTab = 'more';
   } else if (path.includes('superadmin/pending-properties')) {
     activeTab = 'pending-properties';
   } else if (path.includes('superadmin/inquiries') || path.includes('superadmin/public-leads')) {
@@ -395,6 +393,8 @@ function InnerLayout() {
     adminActiveTab = 'dashboard';
   } else if (path.includes('admin/attendance')) {
     adminActiveTab = 'attendance';
+  } else if (/^admin\/leads(\/|$)/i.test(path) && !/leadintegrations/i.test(path)) {
+    adminActiveTab = 'leads';
   } else if (path.includes('admin/users') || path.includes('admin/usemanagement')) {
     adminActiveTab = 'none'; // Users is no longer a bottom tab (Menu → User Management)
   } else if (path.includes('admin/settings') || path.includes('admin/paymentconfig') || path.includes('admin/bankaccountconfig')) {
@@ -413,8 +413,10 @@ function InnerLayout() {
       headerComponent = !hideHeader ? <SuperAdminHeader /> : null;
       bottomNavComponent = <SuperAdminBottomNav active={activeTab} />;
     } else if (isAdminFlow) {
-      headerComponent = !hideHeader ? <AdminHeader onMenuPress={() => setIsMenuOpen(true)} /> : null;
-      bottomNavComponent = <AdminBottomNav active={adminActiveTab} />;
+      headerComponent = !hideHeader ? <AdminHeader /> : null;
+      bottomNavComponent = (
+        <AdminBottomNav active={adminActiveTab} isMenuOpen={isMenuOpen} onMorePress={() => setIsMenuOpen(true)} />
+      );
     }
   }
 
@@ -475,6 +477,7 @@ function InnerLayout() {
       <Stack.Screen name="superadmin/create-plan" options={{ animation: 'none' }} />
       <Stack.Screen name="superadmin/owner-plans" options={{ animation: 'none' }} />
       <Stack.Screen name="superadmin/owner-subscriptions" options={{ animation: 'none' }} />
+      <Stack.Screen name="superadmin/advertisements" options={{ animation: 'none' }} />
       <Stack.Screen name="superadmin/subscriptions" options={{ animation: 'none' }} />
       <Stack.Screen name="superadmin/subscriptions-hub" options={{ animation: 'none' }} />
       <Stack.Screen name="superadmin/inquiries" options={{ animation: 'none' }} />
@@ -707,9 +710,14 @@ function InnerLayout() {
         }}
       />
       <AuthGuardLayout />
+      {/* Platform promotions: company users only, never while a SuperAdmin is signed in as someone else */}
+      {isAuthenticated && isAdminFlow && !isPublicRoute && !isImpersonating && userRole !== 'superadmin' && !!user?.tenantId && !!user?.userId && (
+        <PromotionPopup key={`${user.tenantId}.${user.userId}`} identity={`${user.tenantId}.${user.userId}`} pathname={pathname} paused={isMenuOpen || isStopConfirmOpen} />
+      )}
       <UpdateBanner />
       <MaintenanceModal />
       <ForceUpdateModal />
+      <InactivityReasonModal />
       <Toast config={toastConfig} />
     </ExpoThemeProvider>
   );
@@ -731,18 +739,14 @@ function RootLayout() {
         });
       });
 
-    // 2. Initialize device lock screen and notification panel system
-    DeviceNotificationService.init().catch((err) => {
-      console.warn('Failed to initialize device notifications:', err);
-    });
-
-    // 3. Trigger OTA background check on startup
+    // 2. Trigger OTA background check on startup
     otaService.checkForUpdate().catch(() => {});
 
-    // 4. Foreground app state listener to check updates periodically
+    // 3. Foreground app state listener to check updates periodically
     let lastForegroundCheck = Date.now();
     const subscription = AppState.addEventListener('change', (nextState) => {
       if (nextState === 'active') {
+        renewSessionInUse().catch(() => {});
         const now = Date.now();
         // Debounce: check at most once every 15 minutes when resuming
         if (now - lastForegroundCheck > 15 * 60 * 1000) {

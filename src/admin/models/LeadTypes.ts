@@ -16,6 +16,11 @@ export interface LeadItem {
   bhk?: string;
   requirement?: string;
   handoverStatus?: string;
+  /** Web "Lead registration" column */
+  /** Web "Interested project" column (project name by the web rule) and the project's location */
+  interestedProject?: string | null;
+  interestedProjectLocation?: string | null;
+  leadRegistrationStatus?: string;
   assignedToAgentId?: number;
   assignedToAgentName?: string;
   agentName?: string;
@@ -25,6 +30,10 @@ export interface LeadItem {
   createdOn?: string;
   executiveId?: number;
   rating?: string;
+  /** How many leads share this phone number (0 or missing = no duplicate) */
+  duplicateGroupSize?: number;
+  /** false = a colleague's lead shown read-only (web "View all"). Missing on older servers = allowed. */
+  canManageLead?: boolean;
 }
 
 export interface AddLeadPayload {
@@ -33,6 +42,8 @@ export interface AddLeadPayload {
   phone: string;
 
   stage: string;
+  /** Required by the server for Junk / Dummy Lead / No Requirement */
+  stageReason?: string;
   status: string;
   source: string;
 
@@ -70,6 +81,17 @@ export interface LeadQueryParams {
   handoverStatus?: string;
   sortBy?: string;
   sortDir?: string;
+  /** 'new' | 'converted' — web KPI quick filters */
+  quick?: string;
+  /** Comma-separated interested-project names (web project filter pills) */
+  projects?: string;
+  /** 'sitevisits' — web "Site visits done" KPI card */
+  kpiFilter?: string;
+  /** 'duplicates' — leads that share a phone number */
+  quickFilter?: string;
+  /** Web multi-select filters (sent as repeated query parameters) */
+  registrationFilters?: string[];
+  ownershipFilters?: string[];
 }
 
 export interface LeadListResponseData {
@@ -78,12 +100,40 @@ export interface LeadListResponseData {
   pageNumber: number;
   pageSize: number;
   totalPages: number;
+  /** Web KPI cards, counted before filters */
+  stats?: LeadListStats;
+  /** Web Leads/AssignEmployees "ViewSource" permission — the Source filter and column are shown only with it. */
+  canViewSource?: boolean;
+  /** Web Source filter options (distinct sources of the leads this user can see). */
+  sources?: string[];
+  /** Number of leads that share a phone number with another lead */
+  duplicateLeadCount?: number;
+  /** Web "Ownership" filter: only with full access to leads */
+  canViewLeadOwnership?: boolean;
+}
+
+export interface LeadListStats {
+  total: number;
+  /** Stage "New" only (web New card) */
+  new: number;
+  unassigned: number;
+  /** Stage "Converted" or "Booked" (web "Converted & Booked" card) */
+  converted: number;
+  /** Stage "Site Visit Done" (web "Site visits done" card) */
+  completedSiteVisits?: number;
 }
 
 export interface ApiResponse<T> {
   success: boolean;
   message: string;
   data: T;
+}
+
+export interface LeadPhone {
+  id?: number;
+  phoneNumber: string;
+  label: string;
+  isPrimary: boolean;
 }
 
 export interface LeadContactInformation {
@@ -106,6 +156,8 @@ export interface LeadContactInformation {
   locationDistance?: string | null;
   modifiedOn?: string | null;
   groupName?: string | null;
+  /** All numbers (web "Manage phone numbers"): label + exactly one Primary */
+  phones?: LeadPhone[];
 }
 
 export interface LeadPropertyRequirements {
@@ -207,6 +259,15 @@ export interface LeadFullDetails {
   documents: LeadDocument[];
   siteVisits: LeadSiteVisit[];
   transitions: LeadTransition[];
+  /** Web Lead details: interested project (+ location) and lead registration status */
+  interestedProject?: string | null;
+  interestedProjectLocation?: string | null;
+  leadRegistrationStatus?: string | null;
+  /** What this user may do with this lead (missing on older servers → fall back to the page permissions) */
+  canManageLead?: boolean;
+  canEditLead?: boolean;
+  canDeleteLead?: boolean;
+  canCreateQuotation?: boolean;
 }
 
 export interface AddNotePayload {

@@ -17,6 +17,8 @@
  *    - On logout / account switch, context resets back to the platform base URL.
  */
 
+import Constants from 'expo-constants';
+
 const PRODUCTION_API_URL = 'https://uproptech.com';
 
 let platformBaseUrl: string = (process.env.EXPO_PUBLIC_API_URL || PRODUCTION_API_URL).replace(/\/+$/, '');
@@ -26,13 +28,50 @@ export interface RemoteConfig {
   apiUrl: string;
 }
 
+function isPrivateLanIp(host: string): boolean {
+  return (
+    /^192\.168\.\d{1,3}\.\d{1,3}$/.test(host) ||
+    /^10\.\d{1,3}\.\d{1,3}\.\d{1,3}$/.test(host) ||
+    /^172\.(1[6-9]|2\d|3[0-1])\.\d{1,3}\.\d{1,3}$/.test(host)
+  );
+}
+
+/**
+ * In __DEV__, if EXPO_PUBLIC_API_URL points to a local LAN IP (which can change
+ * across DHCP leases), align its host IP with the active Metro bundler hostUri.
+ */
+function resolveDevLanUrl(baseUrl: string): string {
+  if (!__DEV__) return baseUrl;
+  try {
+    const parsed = new URL(baseUrl);
+    if (!isPrivateLanIp(parsed.hostname)) return baseUrl;
+
+    const hostUri: string | undefined =
+      Constants.expoConfig?.hostUri ||
+      (Constants as any).manifest2?.extra?.expoGo?.debuggerHost ||
+      (Constants as any).manifest?.debuggerHost;
+
+    if (!hostUri) return baseUrl;
+
+    const metroHost = hostUri.split(':')[0]?.trim();
+    if (metroHost && isPrivateLanIp(metroHost) && metroHost !== parsed.hostname) {
+      parsed.hostname = metroHost;
+      return parsed.origin.replace(/\/+$/, '');
+    }
+  } catch {
+    // Fallback to configured URL if parsing fails
+  }
+  return baseUrl;
+}
+
 /**
  * Returns the central platform API URL (e.g. "https://uproptech.com").
  * Used for pre-auth actions and SuperAdmin operations.
  */
 export function getPlatformApiUrl(): string {
   const envUrl = process.env.EXPO_PUBLIC_API_URL;
-  return (envUrl && envUrl.trim() ? envUrl : (platformBaseUrl || PRODUCTION_API_URL)).replace(/\/+$/, '');
+  const raw = (envUrl && envUrl.trim() ? envUrl : (platformBaseUrl || PRODUCTION_API_URL)).replace(/\/+$/, '');
+  return resolveDevLanUrl(raw);
 }
 
 /**

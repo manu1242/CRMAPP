@@ -15,6 +15,8 @@ export interface UserPagination {
 }
 
 export interface UserItem {
+  /** Web 070d3a0: profile / agent full name ("-" when unknown) */
+  fullName?: string | null;
   userId: number;
   username: string;
   email: string;
@@ -25,6 +27,9 @@ export interface UserItem {
   channelPartnerId: number | null;
   createdDate: string;
   createdDateIso: string;
+  /** Web Manage Users detail links: Agent → agent details, Partner → partner details, others → employee details */
+  agentDetailsId?: number | null;
+  partnerDetailsId?: number | null;
 }
 
 export interface UserManagementListResponse {
@@ -164,8 +169,21 @@ export const userManagementService = {
       phone?: string;
       isActive: boolean;
       password?: string;
+      /** Web EditUser lead hand-over when an Agent/Sales user moves to a custom role */
+      leadResolution?: 'keep' | 'reassign' | 'unassign';
+      leadScope?: 'all' | 'open' | 'booked-closed';
+      reassignLeadsToUserId?: number;
     }
-  ): Promise<{ success: boolean; message: string; data?: any }> => {
+  ): Promise<{
+    success: boolean;
+    message: string;
+    data?: any;
+    requiresLeadResolution?: boolean;
+    leadCount?: number;
+    openPendingCount?: number;
+    bookedClosedCount?: number;
+    candidates?: { id: number; name: string; email?: string }[];
+  }> => {
     return await apiClient.put<{ success: boolean; message: string; data?: any }>(
       API_ENDPOINTS.USER_MANAGEMENT.BY_ID(userId),
       payload

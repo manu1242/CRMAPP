@@ -20,6 +20,8 @@ export interface AgentOption {
   role?: string;
   email?: string;
   phone?: string;
+  /** On approved leave today: the server refuses to assign leads to them */
+  isOnLeave?: boolean;
 }
 
 interface AgentSelectorProps {
@@ -188,7 +190,10 @@ export default function AgentSelector({
                       styles.agentRow,
                       { borderBottomColor: borderCol },
                       isSelected && { backgroundColor: `${brandCol}15` },
+                      item.isOnLeave && { opacity: 0.55 },
                     ]}
+                    disabled={item.isOnLeave}
+                    accessibilityState={{ selected: isSelected, disabled: !!item.isOnLeave }}
                     onPress={() => {
                       onSelect(item);
                       onClose();
@@ -201,6 +206,7 @@ export default function AgentSelector({
                       <Text style={[styles.agentName, { color: textColor }]}>{item.username}</Text>
                       <Text style={[styles.agentMeta, { color: subTextColor }]}>
                         {item.role || 'Sales Agent'} {item.phone ? `· ${item.phone}` : ''}
+                        {item.isOnLeave ? '· On approved leave today' : ''}
                       </Text>
                     </View>
                     {isSelected && <Check size={18} color={brandCol} />}

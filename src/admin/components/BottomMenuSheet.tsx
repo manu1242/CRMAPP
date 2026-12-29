@@ -57,6 +57,7 @@ import {
   Star,
   BotMessageSquare,
   LayoutDashboard,
+  Plug,
 } from 'lucide-react-native';
 
 import { useTheme } from '../../contexts/ThemeContext';
@@ -99,6 +100,17 @@ export const MODULES: ModuleItem[] = [
     ],
   },
   {
+    // Web sidebar "Reports" dropdown → the Reports home grid, which lists exactly the links the web shows this role
+    id: 'reports',
+    title: 'Reports',
+    icon: BarChart3,
+    color: '#0ea5e9',
+    bgColor: '#0ea5e91f',
+    category: 'Core',
+    route: '/admin/reports',
+    subLinks: [],
+  },
+  {
     id: 'leads-properties',
     title: 'Leads & Props',
     icon: Home,
@@ -110,9 +122,18 @@ export const MODULES: ModuleItem[] = [
       { label: 'Sales Pipeline', route: '/admin/sales' },
       { label: 'Tasks', route: '/admin/Tasks' },
       { label: 'Unassigned Leads', route: '/admin/unassigned' },
-      { label: 'Lead Integrations', route: '/admin/leads/LeadIntegrations' },
       { label: 'Properties', route: '/admin/properties' },
     ],
+  },
+  {
+    // Separate link (not under Leads & Props) — opens Lead Integrations directly
+    id: 'lead-integrations',
+    title: 'Lead Integrations',
+    icon: Plug,
+    color: '#0d9488',
+    bgColor: '#0d94881f',
+    category: 'Sales & Marketing',
+    route: '/admin/leads/LeadIntegrations',
   },
   {
     id: 'sales',
@@ -162,8 +183,11 @@ export const MODULES: ModuleItem[] = [
     color: '#06b6d4',
     bgColor: '#06b6d41f',
     category: 'Human Resources',
+    // Web: "My Attendance" (Attendance/Calendar, not for Admin) + "Agent Attendance" (Attendance/AgentList)
     subLinks: [
+      { label: 'My Attendance', route: '/admin/attendance/AgentCalender' },
       { label: 'Agent Attendance', route: '/admin/attendance/AgentAttendance' },
+      { label: 'Activity Monitor', route: '/admin/attendance/ActivityMonitor' },
     ],
   },
   {
@@ -187,7 +211,8 @@ export const MODULES: ModuleItem[] = [
     category: 'System & Security',
     subLinks: [
       { label: 'Manage Users', route: '/admin/usemanagement/ManageUsers' },
-      // { label: 'MessageCircleagement', route: '/admin/usemanagement/RolesManagement' },
+      // No "Roles Management" in the app: roles & permissions are managed only on the web;
+      // the app just follows them (menuAccess / API permission checks).
     ],
   },
   {
@@ -199,7 +224,7 @@ export const MODULES: ModuleItem[] = [
     category: 'System Settings',
     subLinks: [
       { label: 'My Profile', route: '/admin/settings/profile/Profile' },
-      { label: 'System Settings', route: '/admin/settings/systemsettings/setting' },
+      { label: 'System Settings', route: '/admin/settings/company' },
       { label: 'Email Settings', route: '/admin/settings/emailconfig/EmailConfig' },
     ],
   },
@@ -260,7 +285,7 @@ interface BottomMenuSheetProps {
 
 import { useAuthStore } from '../../auth/store/authStore';
 import { usePermissionStore } from '../../authorization/store/permissionStore';
-import { usePermissions } from '../../authorization/hooks/usePermission';
+import { checkPermissionsVersion } from '../../authorization/permissionSync';
 import { usePartnerPlanEligibility } from '../hooks/usePartnerPlanEligibility';
 
 export function BottomMenuSheet({ isOpen, onClose, blurTargetRef }: BottomMenuSheetProps) {
@@ -271,136 +296,57 @@ export function BottomMenuSheet({ isOpen, onClose, blurTargetRef }: BottomMenuSh
   const adminTheme = getAdminTheme(isDark);
   const user = useAuthStore((state) => state.user);
   const role = user?.role?.trim()?.toLowerCase() || '';
-  const { hasModuleAccess, can } = usePermissionStore(
-    // Subscribe only to the fields used here (was: whole store → re-render on any change)
-    useShallow((s) => ({ hasModuleAccess: s.hasModuleAccess, can: s.can }))
+  // Web sidebar parity: every link is shown exactly when the web's canViewPage(controller, action) is true
+  // for this role (server-computed `menuAccess`). Changing a role in the web's Role Management updates
+  // this menu on the next permission sync — no per-role link lists in the app.
+  const { canSeeRoute, myPermissions } = usePermissionStore(
+    useShallow((s) => ({ canSeeRoute: s.canSeeRoute, myPermissions: s.myPermissions }))
   );
-  const { isAdmin } = usePermissions();
   const { isEligible: hasPartnerPlanEligibility } = usePartnerPlanEligibility();
+  // Role flags: once permissions are loaded, use the server's CURRENT role (the role saved at login can be
+  // stale after the web's Role Management changed it); before that, the login role.
+  const isAdmin = myPermissions ? Boolean(myPermissions.isAdmin || myPermissions.isSuperAdmin) : role === 'admin';
+  const isPartnerRole = myPermissions ? Boolean(myPermissions.isPartner) : role === 'partner';
+  const isAgentRole = myPermissions ? Boolean(myPermissions.isAgent) : role === 'agent' || role === 'sales';
+
+  /**
+   * A few mobile screens are built for one role only (the web shows different content on the same page).
+   * These only ever HIDE a link the web permission allows — they never show one it denies.
+   */
+  const isScreenBuiltForRole = React.useCallback(
+    (route: string) => {
+      // Admin overview tab (admin financial APIs) — not for Agents/Partners; Partners use Partner Dashboard
+      if (route === '/admin/dashboard?tab=admin') return !isAgentRole && !isPartnerRole;
+      // Partner Dashboard screen is the Partner's home only
+      if (route === '/admin/PartnerDashboard') return isPartnerRole;
+      // Lead Tracking tab renders only for Partner (own) and Admin (all partners)
+      if (route === '/admin/dashboard?tab=tracking') return isPartnerRole || isAdmin;
+      // Web: "My Attendance" is hidden for Admin (canViewPage(...) && !User.IsInRole("Admin"))
+      if (route === '/admin/attendance/AgentCalender') return !isAdmin;
+      // Partner-plan features
+      if (
+        (route === '/admin/teammanagement/channelpartner/channel' || route === '/admin/payouts/PartnerPayout') &&
+        !hasPartnerPlanEligibility
+      ) {
+        return false;
+      }
+      return true;
+    },
+    [isAgentRole, isPartnerRole, isAdmin, hasPartnerPlanEligibility]
+  );
 
   const visibleModules = React.useMemo(() => {
+    // Loaded → the web's answer for every role (Admin included). Not loaded yet → Admin only.
+    const canShow = (route: string) =>
+      (myPermissions ? canSeeRoute(route) : isAdmin) && isScreenBuiltForRole(route);
+
     return MODULES.map((module) => {
-      // Settings module is purely only for Admin
-      if (module.id === 'settings' && !isAdmin) {
-        return null;
-      }
-
-      // 1. Check if user's role has permission to this entire module
-      if (!isAdmin && !hasModuleAccess(module.title) && !hasModuleAccess(module.id)) {
-        return null;
-      }
-
-      // If module has a direct route (e.g. Subscriptions -> /admin/subscriptions)
+      // Module with a direct route (Subscriptions) — web shows the whole group on one permission
       if (module.route) {
-        // Block Agent / Sales from accessing Subscriptions
-        if ((role === 'agent' || role === 'sales') && module.id === 'subscriptions') {
-          return null;
-        }
-        return {
-          ...module,
-          subLinks: [],
-        };
+        return canShow(module.route) ? { ...module, subLinks: [] } : null;
       }
 
-      // 2. Filter sublinks based on screen-level and page-level permission
-      const filteredSubLinks = (module.subLinks || []).filter((link) => {
-        const route = link.route;
-
-        // Channel Partner Feature Plan Eligibility Check:
-        // Partner Dashboard, Channel Partner (team mgmt), Partner Payouts, and Partner Subscriptions
-        // are strictly available ONLY IF the tenant's current plan is eligible (MaxPartners > 0 or -1).
-        const isPartnerSpecificRoute =
-          route === '/admin/PartnerDashboard' ||
-          route === '/admin/teammanagement/channelpartner/channel' ||
-          route === '/admin/payouts/PartnerPayout' ||
-          route.includes('/admin/subscriptions/partnersubscriptions');
-
-        if (isPartnerSpecificRoute && !hasPartnerPlanEligibility) {
-          return false;
-        }
-
-        // Web parity: Team Management → Channel Partner only for Admin with the partner feature
-        if (route === '/admin/teammanagement/channelpartner/channel') {
-          return role === 'admin' || isAdmin;
-        }
-
-        // Lead Tracking dashboard: Partner (own) + Admin (all partners)
-        if (route === '/admin/dashboard?tab=tracking') {
-          return role === 'partner' || role === 'admin' || isAdmin;
-        }
-
-        // Settings links: purely only for Admin
-        if (
-          route.startsWith('/admin/settings/systemsettings') ||
-          route.startsWith('/admin/settings/emailconfig') ||
-          route === '/admin/settings'
-        ) {
-          if (!isAdmin) return false;
-        }
-
-        // User Management links: only visible to Admin or if Admin explicitly granted User Management access
-        if (route.startsWith('/admin/usemanagement')) {
-          if (!isAdmin && !hasModuleAccess('User Management')) {
-            return false;
-          }
-          return can('View', route);
-        }
-
-        // Admin has full access except partner dashboard home
-        if (role === 'admin' || isAdmin) {
-          if (route === '/admin/PartnerDashboard') return false;
-          return true;
-        }
-
-        // Partner role filtering
-        if (role === 'partner') {
-          // Partner uses PartnerDashboard, cannot access AdminDashboard or system administration
-          if (
-            route === '/admin/dashboard?tab=admin' ||
-            route.includes('/admin/usemanagement/ManageUsers') ||
-            route.includes('/admin/usemanagement/RolesManagement') ||
-            route.includes('/admin/settings/systemsettings') ||
-            route.includes('/admin/paymentconfig') ||
-            route.includes('/admin/payouts/AgentPayout') ||
-            route.includes('/admin/subscriptions/plans') ||
-            route.includes('/admin/subscriptions/partnersubscriptions') ||
-            route.includes('/admin/subscriptions/razorpay') ||
-            route.includes('/admin/subscriptions/razaorpay') ||
-            route.includes('/admin/subscriptions/pendingrefunds')
-          ) {
-            return false;
-          }
-          return can('View', route);
-        }
-
-        // Agent / Sales role filtering
-        if (role === 'agent' || role === 'sales') {
-          // Block Admin Dashboard and Partner Dashboard for Agents
-          if (route === '/admin/dashboard?tab=admin' || route === '/admin/PartnerDashboard') {
-            return false;
-          }
-
-          const isAgentAllowed = [
-            '/admin/dashboard',
-            '/admin/leads',
-            '/admin/sales',
-            '/admin/SalesUnit',
-            '/admin/Tasks',
-            '/admin/properties',
-            '/admin/attendance/AgentAttendance',
-            '/admin/payouts/AgentPayout',
-            '/admin/settings/profile/Profile',
-          ].some((prefix) => route.startsWith(prefix));
-
-          if (!isAgentAllowed) return false;
-          return can('View', route);
-        }
-
-        // Custom Roles (e.g. Manager):
-        // Dynamically governed by Admin's AllowedModules and RolePagePermissions!
-        return can('View', route);
-      });
-
+      const filteredSubLinks = (module.subLinks || []).filter((link) => canShow(link.route));
       if (filteredSubLinks.length === 0) return null;
 
       return {
@@ -408,12 +354,18 @@ export function BottomMenuSheet({ isOpen, onClose, blurTargetRef }: BottomMenuSh
         subLinks: filteredSubLinks,
       };
     }).filter(Boolean) as ModuleItem[];
-  }, [role, hasModuleAccess, can]);
+    // myPermissions: recompute when the web's permissions sync in
+  }, [isAdmin, canSeeRoute, isScreenBuiltForRole, myPermissions]);
 
   const [searchQuery, setSearchQuery] = useState('');
   const [focusedModuleId, setFocusedModuleId] = useState<string | null>(null);
   const [isExpanded, setIsExpanded] = useState(false);
   const [modalVisible, setModalVisible] = useState(isOpen);
+
+  // Opening the menu re-checks the web's Role Management, so a just-granted/revoked link is right
+  useEffect(() => {
+    if (isOpen) checkPermissionsVersion();
+  }, [isOpen]);
 
   // Handle hardware back button on Android when sheet is visible
   useEffect(() => {

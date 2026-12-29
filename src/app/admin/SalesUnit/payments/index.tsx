@@ -39,6 +39,8 @@ import {
   Download,
   Link as LinkIcon
 } from 'lucide-react-native';
+import { DateField } from '../../../../components/DateTimeField';
+import { nowInCrm } from '../../../../utils/crmDateTime';
 import { useTheme } from '../../../../contexts/ThemeContext';
 import { getAdminTheme } from '../../../../theme/adminTheme';
 import {
@@ -55,6 +57,8 @@ import { useInvoices } from '../../../../admin/hooks/useInvoices';
 import { Invoice } from '../../../../admin/models/InvoiceTypes';
 import { useBottomNavSpacing } from '../../../../hooks/useBottomNavSpacing';
 import { downloadPaymentReceiptPdf } from '../../../../utils/pdfDownloadHelper';
+import { usePermissions } from '../../../../authorization/hooks/usePermission';
+import ScreenHeader from '../../../../admin/components/ScreenHeader';
 
 function formatDate(dateStr: string | null | undefined): string {
   if (!dateStr) return 'N/A';
@@ -168,6 +172,7 @@ function SearchableSelectModal<T>({
 }
 
 export default function PaymentsScreen() {
+  const { canCreate, canDelete } = usePermissions();
   const { isDark } = useTheme();
   const theme = getAdminTheme(isDark);
   const router = useRouter();
@@ -211,7 +216,7 @@ export default function PaymentsScreen() {
   const [selectedInvoice, setSelectedInvoice] = useState<Invoice | null>(null);
   const [amount, setAmount] = useState('');
   const [paymentMethod, setPaymentMethod] = useState('Cash');
-  const [paymentDate, setPaymentDate] = useState(() => new Date().toISOString().split('T')[0]);
+  const [paymentDate, setPaymentDate] = useState(() => nowInCrm().date);
   const [transactionReference, setTransactionReference] = useState('');
   const [bankName, setBankName] = useState('');
   const [chequeNumber, setChequeNumber] = useState('');
@@ -317,7 +322,7 @@ export default function PaymentsScreen() {
     setSelectedInvoice(null);
     setAmount('');
     setPaymentMethod('Cash');
-    setPaymentDate(new Date().toISOString().split('T')[0]);
+    setPaymentDate(nowInCrm().date);
     setTransactionReference('');
     setBankName('');
     setChequeNumber('');
@@ -373,7 +378,7 @@ export default function PaymentsScreen() {
   return (
     <View style={[styles.container, { backgroundColor: theme.primaryBg }]}>
 
-      {/* Sticky Top Header & Search Container */}
+      {/* Sticky top header (measured so the pills/metrics sit below it) */}
       <View
         onLayout={(e) => setStickyHeaderHeight(e.nativeEvent.layout.height)}
         style={{
@@ -381,39 +386,20 @@ export default function PaymentsScreen() {
           zIndex: 10,
           borderBottomWidth: 1,
           borderBottomColor: theme.border,
-          paddingTop: 12,
-          paddingBottom: 8,
         }}>
-        {/* Search & Create Row */}
-        <View style={{ paddingHorizontal: 16, flexDirection: 'row', gap: 10, alignItems: 'center' }}>
-          <View style={[styles.searchBox, { flex: 1, backgroundColor: theme.secondaryBg, borderColor: theme.border }]}>
-            <Search size={16} color={theme.textSecondary} />
-            <TextInput
-              style={[styles.searchInput, { color: theme.textPrimary }]}
-              placeholder="Search receipt, transaction, notes..."
-              placeholderTextColor={theme.textMuted}
-              value={searchInput}
-              onChangeText={setSearchInput}
-              onSubmitEditing={handleSearchSubmit}
-            />
-            {searchInput ? (
-              <TouchableOpacity
-                onPress={() => {
-                  setSearchInput('');
-                  setSearchQuery('');
-                }}
-              >
-                <X size={16} color={theme.textSecondary} />
-              </TouchableOpacity>
-            ) : null}
-          </View>
-          <TouchableOpacity
-            onPress={() => setFormModalOpen(true)}
-            style={[styles.createBtn, { backgroundColor: theme.brand }]}
-          >
-            <Plus size={16} color="#ffffff" />
-          </TouchableOpacity>
-        </View>
+        {/* Shared list header: back · title · + · search (tap → full-width search bar) */}
+        <ScreenHeader
+          title="Payments"
+          subtitle={paymentsResponse ? `${totalCount} ${totalCount === 1 ? 'payment' : 'payments'}` : undefined}
+          actions={canCreate('Payments') ? [{ key: 'add', icon: Plus, label: 'Record payment', primary: true, onPress: () => setFormModalOpen(true) }] : []}
+          search={{
+            value: searchInput,
+            onChangeText: setSearchInput,
+            onSubmit: handleSearchSubmit,
+            onClear: () => { setSearchInput(''); setSearchQuery(''); setPage(1); },
+            placeholder: 'Search receipt, transaction, notes...',
+          }}
+        />
       </View>
 
       {/* Animating Header (Filter & Metrics) */}
@@ -432,24 +418,12 @@ export default function PaymentsScreen() {
         <View style={{ paddingHorizontal: 16, paddingTop: 6, gap: 8, height: DATE_FILTER_HEIGHT }}>
           <View style={{ flexDirection: 'row', gap: 8 }}>
             <View style={{ flex: 1 }}>
-              <Text style={{ fontSize: 10, color: theme.textSecondary, marginBottom: 2 }}>From Date (YYYY-MM-DD)</Text>
-              <TextInput
-                style={[styles.dateInput, { backgroundColor: theme.secondaryBg, borderColor: theme.border, color: theme.textPrimary }]}
-                placeholder="YYYY-MM-DD"
-                placeholderTextColor={theme.textMuted}
-                value={fromDate}
-                onChangeText={setFromDate}
-              />
+              <Text style={{ fontSize: 10, color: theme.textSecondary, marginBottom: 2 }}>From Date</Text>
+              <DateField label="From date" value={fromDate} onChange={setFromDate} clearable style={[styles.dateInput, { backgroundColor: theme.secondaryBg, borderColor: theme.border }]} />
             </View>
             <View style={{ flex: 1 }}>
-              <Text style={{ fontSize: 10, color: theme.textSecondary, marginBottom: 2 }}>To Date (YYYY-MM-DD)</Text>
-              <TextInput
-                style={[styles.dateInput, { backgroundColor: theme.secondaryBg, borderColor: theme.border, color: theme.textPrimary }]}
-                placeholder="YYYY-MM-DD"
-                placeholderTextColor={theme.textMuted}
-                value={toDate}
-                onChangeText={setToDate}
-              />
+              <Text style={{ fontSize: 10, color: theme.textSecondary, marginBottom: 2 }}>To Date</Text>
+              <DateField label="To date" value={toDate} onChange={setToDate} clearable style={[styles.dateInput, { backgroundColor: theme.secondaryBg, borderColor: theme.border }]} />
             </View>
           </View>
         </View>
@@ -790,6 +764,7 @@ export default function PaymentsScreen() {
                     <Text style={{ color: '#ffffff', fontWeight: '700', fontSize: 12 }}>View Receipt</Text>
                   </TouchableOpacity>
 
+                  {canDelete('Payments') && (
                   <TouchableOpacity
                     onPress={() => handleDeletePayment(selectedPayment.paymentId)}
                     style={{
@@ -809,6 +784,7 @@ export default function PaymentsScreen() {
                     <Trash2 size={14} color="#ef4444" />
                     <Text style={{ color: '#ef4444', fontWeight: '700', fontSize: 12 }}>Delete</Text>
                   </TouchableOpacity>
+                  )}
                 </View>
 
               </ScrollView>
@@ -1082,15 +1058,7 @@ export default function PaymentsScreen() {
                     </View>
                     <View style={{ flex: 1 }}>
                       <Text style={[styles.inputLabel, { color: theme.textSecondary }]}>Payment Date *</Text>
-                      <View style={[styles.formInputContainer, { backgroundColor: theme.secondaryBg, borderColor: theme.border, marginTop: 6 }]}>
-                        <TextInput
-                          style={[styles.formTextInput, { color: theme.textPrimary }]}
-                          placeholder="YYYY-MM-DD"
-                          placeholderTextColor={theme.textMuted}
-                          value={paymentDate}
-                          onChangeText={setPaymentDate}
-                        />
-                      </View>
+                      <DateField label="Payment date" value={paymentDate} onChange={setPaymentDate} style={[styles.formInputContainer, { backgroundColor: theme.secondaryBg, borderColor: theme.border, marginTop: 6 }]} />
                     </View>
                   </View>
 
@@ -1196,15 +1164,7 @@ export default function PaymentsScreen() {
                       </View>
                       <View style={{ flex: 1 }}>
                         <Text style={[styles.inputLabel, { color: theme.textSecondary }]}>Cheque Date *</Text>
-                        <View style={[styles.formInputContainer, { backgroundColor: theme.secondaryBg, borderColor: theme.border, marginTop: 6 }]}>
-                          <TextInput
-                            style={[styles.formTextInput, { color: theme.textPrimary }]}
-                            placeholder="YYYY-MM-DD"
-                            placeholderTextColor={theme.textMuted}
-                            value={chequeDate}
-                            onChangeText={setChequeDate}
-                          />
-                        </View>
+                        <DateField label="Cheque date" value={chequeDate} onChange={setChequeDate} style={[styles.formInputContainer, { backgroundColor: theme.secondaryBg, borderColor: theme.border, marginTop: 6 }]} />
                       </View>
                     </View>
                   )}

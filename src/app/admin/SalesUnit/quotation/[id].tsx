@@ -33,6 +33,7 @@ import {
 } from '../../../../admin/hooks/useQuotations';
 import { useQueryClient } from '@tanstack/react-query';
 import { downloadQuotationPdf } from '../../../../utils/pdfDownloadHelper';
+import { usePermissions } from '../../../../authorization/hooks/usePermission';
 
 function formatDate(dateStr: string | null | undefined): string {
   if (!dateStr) return 'N/A';
@@ -52,6 +53,7 @@ function formatCurrency(amount: number | null | undefined): string {
 }
 
 export default function QuotationDetailScreen() {
+  const { canEdit, canDelete } = usePermissions();
   const router = useRouter();
   const { id } = useLocalSearchParams();
   const quotationId = id ? parseInt(Array.isArray(id) ? id[0] : id, 10) : 0;
@@ -304,6 +306,7 @@ export default function QuotationDetailScreen() {
               <Text style={[styles.actionBtnText, { color: theme.textPrimary }]}>History</Text>
             </TouchableOpacity>
 
+            {canEdit('Quotations') && (
             <TouchableOpacity
               onPress={() => router.push({ pathname: '/admin/SalesUnit/quotation/CreateQuotation', params: { editId: String(quotationId) } })}
               style={[styles.actionBtn, { backgroundColor: theme.secondaryBg, borderWidth: 1, borderColor: theme.border }]}
@@ -311,7 +314,9 @@ export default function QuotationDetailScreen() {
               <Edit size={15} color={theme.textPrimary} />
               <Text style={[styles.actionBtnText, { color: theme.textPrimary }]}>Edit</Text>
             </TouchableOpacity>
+            )}
 
+            {canDelete('Quotations') && (
             <TouchableOpacity
               onPress={handleDelete}
               style={[styles.actionBtn, { backgroundColor: '#fee2e2' }]}
@@ -319,6 +324,7 @@ export default function QuotationDetailScreen() {
               <Trash2 size={15} color="#dc2626" />
               <Text style={[styles.actionBtnText, { color: '#dc2626' }]}>Delete</Text>
             </TouchableOpacity>
+            )}
           </View>
         </ScrollView>
       ) : (

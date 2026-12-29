@@ -1,6 +1,7 @@
 import { create } from 'zustand';
 import { SalesPipelineStageGroup, UpdateLeadStagePayload } from '../models/SalesPipelineTypes';
 import { SalesPipelineService } from '../services/SalesPipelineService';
+import { DEFAULT_LEAD_STAGES } from '../../utils/leadStageReason';
 
 export interface SalesPipelineFilters {
   search?: string;
@@ -17,12 +18,14 @@ interface SalesPipelineState {
   isLoading: boolean;
   isUpdatingStage: boolean;
   error: string | null;
+  /** Server message from the last failed stage move (e.g. reason required) */
+  stageUpdateError: string | null;
   lastFilters?: SalesPipelineFilters;
 
   // Actions
   fetchPipelineData: (params?: SalesPipelineFilters) => Promise<void>;
   setSelectedStage: (stage: string) => void;
-  updateLeadStage: (leadId: number, newStage: string) => Promise<boolean>;
+  updateLeadStage: (leadId: number, newStage: string, stageReason?: string) => Promise<boolean>;
 }
 
 export const useSalesPipelineStore = create<SalesPipelineState>((set, get) => ({
@@ -32,6 +35,7 @@ export const useSalesPipelineStore = create<SalesPipelineState>((set, get) => ({
   isLoading: false,
   isUpdatingStage: false,
   error: null,
+  stageUpdateError: null,
   lastFilters: undefined,
 
   fetchPipelineData: async (params?: SalesPipelineFilters) => {
@@ -51,16 +55,7 @@ export const useSalesPipelineStore = create<SalesPipelineState>((set, get) => ({
       } else if (groups.length > 0) {
         stagesList = groups.map((g) => g.stage);
       } else {
-        stagesList = [
-          'New',
-          'Office Meeting',
-          'Site Visit Requested',
-          'Site Visit Done',
-          'Quotation',
-          'Quotation Sent',
-          'Negotiation',
-          'Booked',
-        ];
+        stagesList = [...DEFAULT_LEAD_STAGES];
       }
 
       // Merge any stages from groups into stagesList if missing
@@ -104,10 +99,11 @@ export const useSalesPipelineStore = create<SalesPipelineState>((set, get) => ({
     set({ selectedStage: stage });
   },
 
-  updateLeadStage: async (leadId: number, newStage: string): Promise<boolean> => {
+  updateLeadStage: async (leadId: number, newStage: string, stageReason?: string): Promise<boolean> => {
     set({ isUpdatingStage: true });
     try {
-      const payload: UpdateLeadStagePayload = { leadId, newStage };
+      set({ stageUpdateError: null });
+      const payload: UpdateLeadStagePayload = { leadId, newStage, stageReason };
       const response = await SalesPipelineService.updateLeadStage(payload);
       if (response.success) {
         // Refetch updated pipeline data with preserved filters
@@ -115,10 +111,10 @@ export const useSalesPipelineStore = create<SalesPipelineState>((set, get) => ({
         set({ isUpdatingStage: false });
         return true;
       }
-      set({ isUpdatingStage: false });
+      set({ isUpdatingStage: false, stageUpdateError: response?.message || null });
       return false;
     } catch (err: any) {
-      set({ isUpdatingStage: false });
+      set({ isUpdatingStage: false, stageUpdateError: err?.response?.data?.message || err?.message || null });
       return false;
     }
   },

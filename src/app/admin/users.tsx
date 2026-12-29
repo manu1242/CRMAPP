@@ -11,6 +11,7 @@ import { ChevronRight, Users, Shield } from 'lucide-react-native';
 import { getAdminTheme } from '../../theme/adminTheme';
 import { usePermissions } from '../../authorization/hooks/usePermission';
 
+import { useAuthStore } from '../../auth/store/authStore';
 export default function AdminUsers() {
   const { isDark } = useTheme();
   const router = useRouter();
@@ -21,6 +22,7 @@ export default function AdminUsers() {
 
   // Guard: If not Admin and Admin has not granted User Management access, redirect to dashboard
   useEffect(() => {
+    if (!useAuthStore.getState().isAuthenticated) return; // logged out: AuthGuard handles routing
     if (!canAccessUserMgmt) {
       router.replace('/admin/dashboard');
     }

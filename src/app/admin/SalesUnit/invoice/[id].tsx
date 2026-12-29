@@ -15,12 +15,16 @@ import { useRouter, useLocalSearchParams } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import * as WebBrowser from 'expo-web-browser';
 import Toast from 'react-native-toast-message';
-import { ChevronLeft, FileText, Phone, Mail, Clock, Download, Trash2, Send, CreditCard, Calendar } from 'lucide-react-native';
+import { ChevronLeft, FileText, Phone, Mail, Clock, Download, Trash2, Send, CreditCard } from 'lucide-react-native';
+import { DateField } from '../../../../components/DateTimeField';
+import { nowInCrm } from '../../../../utils/crmDateTime';
 import { useTheme } from '../../../../contexts/ThemeContext';
 import { getAdminTheme } from '../../../../theme/adminTheme';
 import { useInvoiceDetail, useDeleteInvoice, useSendInvoice, useRecordInvoicePayment } from '../../../../admin/hooks/useInvoices';
 import { getInvoicePdfUrl } from '../../../../admin/services/InvoiceService';
 import { downloadInvoicePdf } from '../../../../utils/pdfDownloadHelper';
+import { usePermissions } from '../../../../authorization/hooks/usePermission';
+import { savedToast } from '../../../../utils/emailOutcome';
 
 function formatDate(dateStr: string | null | undefined): string {
     if (!dateStr) return 'N/A';
@@ -52,6 +56,7 @@ function getStatusColor(status: string) {
 }
 
 export default function InvoiceDetailScreen() {
+  const { canCreate, canDelete } = usePermissions();
     const router = useRouter();
     const { id } = useLocalSearchParams<{ id: string }>();
     const invoiceId = id ? parseInt(id, 10) : 0;
@@ -71,7 +76,7 @@ export default function InvoiceDetailScreen() {
     const [isPaymentModalOpen, setPaymentModalOpen] = useState(false);
     const [paymentAmount, setPaymentAmount] = useState('');
     const [paymentMethod, setPaymentMethod] = useState('UPI');
-    const [paymentDate, setPaymentDate] = useState(() => new Date().toISOString().split('T')[0]);
+    const [paymentDate, setPaymentDate] = useState(() => nowInCrm().date);
     const [txRef, setTxRef] = useState('');
     const [bankName, setBankName] = useState('');
     const [chequeNo, setChequeNo] = useState('');
@@ -124,7 +129,7 @@ export default function InvoiceDetailScreen() {
     const handleSendInvoice = () => {
         sendInvoiceMutation.mutate({ invoiceId, sendWhatsApp, sendEmail }, {
             onSuccess: (res: any) => {
-                Toast.show({ type: 'success', text1: 'Success', text2: res.message || 'Invoice sent successfully!' });
+                Toast.show(savedToast(sendEmail ? res : { message: res?.message }, 'Invoice'));
                 setSendModalOpen(false);
             },
             onError: (err: any) => {
@@ -156,8 +161,8 @@ export default function InvoiceDetailScreen() {
         };
 
         recordPaymentMutation.mutate({ invoiceId, paymentData: payload }, {
-            onSuccess: () => {
-                Toast.show({ type: 'success', text1: 'Success', text2: 'Payment recorded successfully!' });
+            onSuccess: (res: any) => {
+                Toast.show(savedToast(res, 'Payment recorded'));
                 setPaymentModalOpen(false);
                 // Clear fields
                 setTxRef('');
@@ -443,6 +448,7 @@ export default function InvoiceDetailScreen() {
                             </View>
 
                             <View style={{ flexDirection: 'row', gap: 10 }}>
+                                {canCreate('Payments') && (
                                 <TouchableOpacity
                                     onPress={() => setPaymentModalOpen(true)}
                                     style={[styles.actionBtn, { backgroundColor: '#10b981', flex: 1 }]}
@@ -450,7 +456,9 @@ export default function InvoiceDetailScreen() {
                                     <CreditCard size={16} color="#ffffff" />
                                     <Text style={{ color: '#ffffff', fontWeight: '700', fontSize: 13, marginLeft: 6 }}>Record Payment</Text>
                                 </TouchableOpacity>
+                                )}
 
+                                {canDelete('Invoices') && (
                                 <TouchableOpacity
                                     onPress={handleDelete}
                                     disabled={deleteInvoiceMutation.isPending}
@@ -470,6 +478,7 @@ export default function InvoiceDetailScreen() {
                                         </>
                                     )}
                                 </TouchableOpacity>
+                                )}
                             </View>
                         </>
                     )}
@@ -607,16 +616,7 @@ export default function InvoiceDetailScreen() {
                                 {/* Payment Date */}
                                 <View>
                                     <Text style={[styles.inputLabel, { color: theme.textSecondary }]}>Payment Date *</Text>
-                                    <View style={[styles.formInputContainer, { backgroundColor: theme.inputBg, borderColor: theme.border }]}>
-                                        <TextInput
-                                            style={[styles.formTextInput, { color: theme.textPrimary }]}
-                                            value={paymentDate}
-                                            onChangeText={setPaymentDate}
-                                            placeholder="YYYY-MM-DD"
-                                            placeholderTextColor={theme.textMuted}
-                                        />
-                                        <Calendar size={14} color={theme.textSecondary} />
-                                    </View>
+                                    <DateField label="Payment date" value={paymentDate} onChange={setPaymentDate} style={[styles.formInputContainer, { backgroundColor: theme.inputBg, borderColor: theme.border }]} />
                                 </View>
 
                                 {/* Transaction Reference (UPI / NEFT etc) */}
@@ -667,17 +667,8 @@ export default function InvoiceDetailScreen() {
                                             </View>
                                         </View>
                                         <View>
-                                            <Text style={[styles.inputLabel, { color: theme.textSecondary }]}>Cheque Date (YYYY-MM-DD)</Text>
-                                            <View style={[styles.formInputContainer, { backgroundColor: theme.inputBg, borderColor: theme.border }]}>
-                                                <TextInput
-                                                    style={[styles.formTextInput, { color: theme.textPrimary }]}
-                                                    value={chequeDate}
-                                                    onChangeText={setChequeDate}
-                                                    placeholder="YYYY-MM-DD"
-                                                    placeholderTextColor={theme.textMuted}
-                                                />
-                                                <Calendar size={14} color={theme.textSecondary} />
-                                            </View>
+                                            <Text style={[styles.inputLabel, { color: theme.textSecondary }]}>Cheque Date</Text>
+                                            <DateField label="Cheque date" value={chequeDate} onChange={setChequeDate} clearable style={[styles.formInputContainer, { backgroundColor: theme.inputBg, borderColor: theme.border }]} />
                                         </View>
                                     </>
                                 )}

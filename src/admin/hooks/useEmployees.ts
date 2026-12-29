@@ -7,6 +7,8 @@ import { useAuthStore } from '../../auth/store/authStore';
 export interface EmployeeItem {
   userId: number;
   username: string;
+  /** Web 070d3a0: profile / agent full name ("-" when unknown) */
+  fullName?: string | null;
   email?: string | null;
   phone?: string | null;
   role: string;

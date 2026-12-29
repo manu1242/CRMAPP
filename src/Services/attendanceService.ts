@@ -36,6 +36,8 @@ export interface AgentOverviewItem {
   phone?: string;
   /** Approved / joining date — attendance is counted from this date */
   joinDate?: string;
+  /** Web AgentList "View Calendar": own calendar (Calendar View) / everyone's (Calendar ViewAll or AttendanceManagement) */
+  canViewCalendar?: boolean;
 }
 
 export interface AgentOverviewData {
@@ -45,6 +47,8 @@ export interface AgentOverviewData {
   pageNumber: number;
   pageSize: number;
   totalPages: number;
+  /** Web: Attendance/AgentList "Export" permission */
+  canExport?: boolean;
 }
 
 export interface AgentOverviewParams {
@@ -123,6 +127,51 @@ export interface CalendarData {
   todayIntervals: DayIntervalItem[];
   pendingCorrectionRequests: PendingCorrectionRequest[];
   canManageAttendance: boolean;
+  /** Web Calendar "Leave Requests" form: own calendar, any role except Admin/SuperAdmin, Attendance Create. */
+  canRequestLeave?: boolean;
+  /** Web "Pending Leave Reviews": Attendance Management access. */
+  canReviewLeave?: boolean;
+  leaveTypes?: LeaveTypeOption[];
+  /** Latest 20 requests of the agent shown on the calendar. */
+  leaveRequests?: LeaveRequestItem[];
+  /** Pending requests this reviewer may approve or reject. */
+  pendingLeaveRequests?: LeaveRequestItem[];
+}
+
+export interface LeaveTypeOption {
+  value: string;
+  label: string;
+}
+
+export type LeaveStatus = 'Pending' | 'Approved' | 'Rejected' | 'Cancelled';
+
+export interface LeaveRequestItem {
+  leaveRequestId: number;
+  agentId: number;
+  encodedAgentId: string;
+  agentName: string;
+  leaveType: string;
+  leaveTypeLabel: string;
+  fromDate: string; // yyyy-MM-dd
+  toDate: string; // yyyy-MM-dd
+  formattedDates: string;
+  totalDays: number;
+  reason: string;
+  status: LeaveStatus | string;
+  requestedOn: string;
+  rejectionReason?: string | null;
+}
+
+export interface RequestLeavePayload {
+  leaveType: string;
+  fromDate: string; // yyyy-MM-dd
+  toDate: string; // yyyy-MM-dd
+  reason: string;
+}
+
+export interface ReviewLeavePayload {
+  leaveRequestId: number;
+  rejectionReason?: string;
 }
 
 export interface CalendarParams {
@@ -137,6 +186,8 @@ export interface DateIntervalsData {
   attendanceId: number;
   hasActiveSession: boolean;
   intervals: DayIntervalItem[];
+  /** The agent is on approved leave that day: the server refuses a clock-in. */
+  approvedLeave?: boolean;
 }
 
 export interface DateIntervalsParams {
@@ -161,6 +212,8 @@ export interface LoginResultData {
 
 export interface LogoutPayload {
   attendanceId: number;
+  /** Required by the server (max 500 characters). */
+  reason: string;
 }
 
 export interface LogoutResultData {
@@ -266,5 +319,36 @@ export const attendanceService = {
       API_ENDPOINTS.ATTENDANCE.REJECT_CORRECTION,
       payload
     );
+  },
+
+  /**
+   * 9. Request leave / weekly off / public holiday for the signed-in agent (web Attendance/RequestLeave).
+   */
+  requestLeave: async (payload: RequestLeavePayload): Promise<ApiResponse<LeaveRequestItem>> => {
+    return await apiClient.post<ApiResponse<LeaveRequestItem>>(
+      API_ENDPOINTS.ATTENDANCE.REQUEST_LEAVE,
+      payload
+    );
+  },
+
+  /**
+   * 10. Approve a pending leave request (web Attendance/ApproveLeave).
+   */
+  approveLeave: async (payload: ReviewLeavePayload): Promise<ApiResponse<null>> => {
+    return await apiClient.post<ApiResponse<null>>(API_ENDPOINTS.ATTENDANCE.APPROVE_LEAVE, payload);
+  },
+
+  /**
+   * 11. Reject a pending leave request (web Attendance/RejectLeave).
+   */
+  rejectLeave: async (payload: ReviewLeavePayload): Promise<ApiResponse<null>> => {
+    return await apiClient.post<ApiResponse<null>>(API_ENDPOINTS.ATTENDANCE.REJECT_LEAVE, payload);
+  },
+
+  /**
+   * 12. Cancel an already approved leave (web Attendance/CancelLeave, Attendance Management).
+   */
+  cancelLeave: async (leaveRequestId: number): Promise<ApiResponse<null>> => {
+    return await apiClient.post<ApiResponse<null>>(API_ENDPOINTS.ATTENDANCE.CANCEL_LEAVE, { leaveRequestId });
   },
 };

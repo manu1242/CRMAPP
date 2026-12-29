@@ -505,11 +505,11 @@ export const AgentsService = {
   },
 
   // 13. Check Email Exists
-  // async checkEmailExists(email: string) {
-  //   return apiClient.get<{ exists: boolean; message?: string }>(
-  //     API_ENDPOINTS.AGENTS.CHECK_EMAIL(email)
-  //   );
-  // },
+  /** Is another account already using this email? `agentId` = the agent being edited (their own email is fine). */
+  async emailExists(email: string, agentId?: number | string): Promise<boolean> {
+    const res = await apiClient.get<{ success: boolean; data?: { exists?: boolean } }>(API_ENDPOINTS.AGENTS.EMAIL_EXISTS, { email, agentId });
+    return Boolean(res?.data?.exists);
+  },
 
   // 14. Public / Portal Agents API (p_AgentsController)
   async getPortalAgents(params?: {

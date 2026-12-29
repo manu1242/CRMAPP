@@ -5,6 +5,7 @@ import WorkspaceCard from '../../components/WorkspaceCard';
 import { useRouter } from 'expo-router';
 import { useAuthStore } from '../../store/authStore';
 import { useSafeObserve } from '../../../api/observe';
+import { postLoginRoute } from '../../utils/postLoginRoute';
 
 export default function SelectWorkspaceScreen() {
   const router = useRouter();
@@ -21,16 +22,8 @@ export default function SelectWorkspaceScreen() {
   const handleSelect = async (tenantId: number, role: string) => {
     const result = await loginWithWorkspace(tenantId);
     if (result === 'success') {
-      const normalizedRole = role?.trim()?.toLowerCase();
-      if (normalizedRole === 'superadmin') {
-        router.replace('/superadmin/dashboard');
-      } else if (normalizedRole === 'partner') {
-        router.replace('/admin/PartnerDashboard');
-      } else if (normalizedRole === 'agent' || normalizedRole === 'sales') {
-        router.replace({ pathname: '/admin/dashboard', params: { tab: 'sales' } } as any);
-      } else {
-        router.replace('/admin/dashboard');
-      }
+      // Web RedirectAfterLoginAsync: Admin → dashboard, Partner → leads, staff → My Targets
+      router.replace(postLoginRoute({ role, tenantId }) as any);
     }
     // 'error' is handled by toast + error state in store
   };

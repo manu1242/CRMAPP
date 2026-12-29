@@ -4,19 +4,16 @@ import {
   Text,
   ScrollView,
   TouchableOpacity,
-  TextInput,
   ActivityIndicator,
   RefreshControl,
   StyleSheet,
 } from 'react-native';
 import { useRouter } from 'expo-router';
 import {
-  Search,
   ChevronLeft,
   ChevronRight,
   FileText,
   Plus,
-  X,
   Building,
   User,
   IndianRupee,
@@ -27,6 +24,8 @@ import { getAdminTheme } from '../../../../theme/adminTheme';
 import { useBottomNavSpacing } from '../../../../hooks/useBottomNavSpacing';
 import { useBookings } from '../../../../admin/hooks/useBookings';
 import { downloadBookingPdf } from '../../../../utils/pdfDownloadHelper';
+import { usePermissions } from '../../../../authorization/hooks/usePermission';
+import ScreenHeader from '../../../../admin/components/ScreenHeader';
 
 const STATUS_OPTIONS = ['All', 'Confirmed', 'Pending', 'Cancelled', 'Completed'];
 
@@ -48,6 +47,7 @@ function formatCurrency(amount: number | null | undefined): string {
 }
 
 export default function BookingsPage() {
+  const { canCreate } = usePermissions();
   const router = useRouter();
   const { isDark } = useTheme();
   const theme = getAdminTheme(isDark);
@@ -70,6 +70,7 @@ export default function BookingsPage() {
 
   const bookings = listResponse?.data?.items ?? [];
   const totalPages = listResponse?.data?.totalPages ?? 1;
+  const totalCount = listResponse?.data?.totalCount ?? 0;
 
   // Auto-scroll to bottom when a new booking is added
   const prevCountRef = useRef(bookings.length);
@@ -102,37 +103,22 @@ export default function BookingsPage() {
 
   return (
     <View style={[styles.container, { backgroundColor: theme.primaryBg }]}>
-      {/* Search & Action Row */}
-      <View style={{ paddingHorizontal: 16, paddingTop: 16, gap: 12 }}>
-        <View style={{ flexDirection: 'row', gap: 10, alignItems: 'center' }}>
-          <View style={[styles.searchBox, { flex: 1, backgroundColor: theme.secondaryBg, borderColor: theme.border }]}>
-            <Search size={16} color={theme.textSecondary} />
-            <TextInput
-              style={[styles.searchInput, { color: theme.textPrimary }]}
-              placeholder="Search bookings, leads..."
-              placeholderTextColor={theme.textMuted}
-              value={searchInput}
-              onChangeText={setSearchInput}
-              onSubmitEditing={handleSearchSubmit}
-            />
-            {searchInput ? (
-              <TouchableOpacity
-                onPress={() => {
-                  setSearchInput('');
-                  setSearchQuery('');
-                }}
-              >
-                <X size={16} color={theme.textSecondary} />
-              </TouchableOpacity>
-            ) : null}
-          </View>
-          <TouchableOpacity
-            onPress={() => router.push('/admin/SalesUnit/bookings/CreateBooking' as any)}
-            style={[styles.createBtn, { backgroundColor: theme.brand }]}
-          >
-            <Plus size={16} color="#ffffff" />
-          </TouchableOpacity>
-        </View>
+      {/* Shared list header: back · title · + · search (tap → full-width search bar) */}
+      <ScreenHeader
+        title="Bookings"
+        subtitle={listResponse ? `${totalCount} ${totalCount === 1 ? 'booking' : 'bookings'}` : undefined}
+        actions={canCreate('Bookings') ? [{ key: 'add', icon: Plus, label: 'New booking', primary: true, onPress: () => router.push('/admin/SalesUnit/bookings/CreateBooking' as any) }] : []}
+        search={{
+          value: searchInput,
+          onChangeText: setSearchInput,
+          onSubmit: handleSearchSubmit,
+          onClear: () => { setSearchInput(''); setSearchQuery(''); setPage(1); },
+          placeholder: 'Search bookings, leads...',
+        }}
+      />
+
+      {/* Status filter */}
+      <View style={{ paddingHorizontal: 16, paddingTop: 4, gap: 12 }}>
 
         {/* Status Horizontal Pill Selector */}
         <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 8, paddingVertical: 4 }}>

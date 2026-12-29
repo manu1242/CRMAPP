@@ -110,6 +110,13 @@ export const roleManagementService = {
   },
 
   /**
+   * Delete a role (web DeleteRoles: Admin only; system roles and roles in use can't be deleted)
+   */
+  deleteRole: async (id: number): Promise<{ success: boolean; message: string }> => {
+    return await apiClient.delete<{ success: boolean; message: string }>(`/api/v1/rolemanagement/${id}`);
+  },
+
+  /**
    * 4.3 Get Role Permissions Matrix
    */
   getRolePermissions: async (roleName: string): Promise<RolePermissionsMatrixResponse> => {

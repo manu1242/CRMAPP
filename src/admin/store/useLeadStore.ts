@@ -1,6 +1,7 @@
 import { create } from 'zustand';
 import { LeadItem, LeadQueryParams, LeadFullDetails } from '../models/LeadTypes';
 import { LeadService } from '../services/LeadService';
+import { describeLeadError, INVALID_LEAD, LeadLoadError } from '../../utils/leadLoadError';
 
 interface LeadState {
   leads: LeadItem[];
@@ -14,7 +15,7 @@ interface LeadState {
   // Selected Lead Details
   selectedLeadDetails: LeadFullDetails | null;
   isLoadingDetails: boolean;
-  detailsError: string | null;
+  detailsError: LeadLoadError | null;
 
   // Filter state
   search: string;
@@ -30,15 +31,16 @@ interface LeadState {
   addLeadNote: (id: number | string, noteText: string) => Promise<boolean>;
   updateLeadNote: (id: number | string, noteId: number | string, noteText: string) => Promise<boolean>;
   deleteLeadNote: (id: number | string, noteId: number | string) => Promise<boolean>;
-  addLeadFollowUp: (id: number | string, payload: any) => Promise<boolean>;
-  editLeadFollowUp: (id: number | string, followUpId: number | string, payload: any) => Promise<boolean>;
+  /** Resolve to null when saved, else to the message to show. */
+  addLeadFollowUp: (id: number | string, payload: any) => Promise<string | null>;
+  editLeadFollowUp: (id: number | string, followUpId: number | string, payload: any) => Promise<string | null>;
   deleteLeadFollowUp: (id: number | string, followUpId: number | string) => Promise<boolean>;
   uploadLeadDocument: (id: number | string, formData: FormData) => Promise<boolean>;
   deleteLeadDocument: (id: number | string, uploadId: number | string) => Promise<boolean>;
   scheduleSiteVisit: (id: number | string, data: any) => Promise<boolean>;
   updateInterestStatus: (id: number | string, followUpId: number | string, status: string) => Promise<boolean>;
   updateLeadStatus: (id: number | string, status: string) => Promise<boolean>;
-  updateLeadStage: (id: number | string, stage: string) => Promise<boolean>;
+  updateLeadStage: (id: number | string, stage: string, stageReason?: string) => Promise<boolean>;
   setSearch: (search: string) => void;
   setStage: (stage: string) => void;
   setStatus: (status: string) => void;
@@ -48,6 +50,13 @@ interface LeadState {
   setPageSize: (pageSize: number) => void;
   resetFilters: () => void;
 }
+
+/** Only the newest request may fill the screen: a slow answer for the previous lead must not replace it. */
+let detailsRequest = 0;
+
+const saveError = (err: any): string =>
+  err?.response?.data?.message ||
+  (err?.response ? 'The follow-up could not be saved. Please try again.' : 'Check your internet connection and try again.');
 
 export const useLeadStore = create<LeadState>((set, get) => ({
   leads: [],
@@ -113,32 +122,27 @@ export const useLeadStore = create<LeadState>((set, get) => ({
   },
 
   fetchLeadDetails: async (id: number | string) => {
+    const request = ++detailsRequest;
+    const finish = (state: Partial<LeadState>) => {
+      if (request === detailsRequest) set({ isLoadingDetails: false, ...state });
+    };
+    if (!/^[1-9]\d*$/.test(String(id))) {
+      finish({ selectedLeadDetails: null, detailsError: INVALID_LEAD });
+      return;
+    }
     set({ isLoadingDetails: true, detailsError: null, selectedLeadDetails: null });
     try {
       const response = await LeadService.getLeadDetails(id);
-      if (response.success && response.data) {
-        set({
-          selectedLeadDetails: response.data,
-          isLoadingDetails: false,
-        });
-      } else {
-        set({
-          selectedLeadDetails: null,
-          isLoadingDetails: false,
-          detailsError: response.message || 'Failed to fetch lead details',
-        });
-      }
+      if (response.success && response.data) finish({ selectedLeadDetails: response.data });
+      else finish({ detailsError: describeLeadError({ response: { status: 500 } }) });
     } catch (err: any) {
-      const errMsg = err.response?.data?.message || err.message || 'Error fetching lead details';
-      set({
-        selectedLeadDetails: null,
-        isLoadingDetails: false,
-        detailsError: errMsg,
-      });
+      console.warn('[Leads] Details unavailable:', err?.response?.status ?? err?.code ?? err?.message);
+      finish({ detailsError: describeLeadError(err) });
     }
   },
 
   clearLeadDetails: () => {
+    detailsRequest++;
     set({ selectedLeadDetails: null, detailsError: null, isLoadingDetails: false });
   },
 
@@ -181,30 +185,26 @@ export const useLeadStore = create<LeadState>((set, get) => ({
     }
   },
 
-  addLeadFollowUp: async (id: number | string, payload: any): Promise<boolean> => {
+  addLeadFollowUp: async (id: number | string, payload: any): Promise<string | null> => {
     try {
       const response = await LeadService.addFollowUp(id, payload);
-      if (response.success) {
-        await get().fetchLeadDetails(id);
-        return true;
-      }
-      return false;
-    } catch {
-      return false;
+      if (!response.success) return response.message || saveError({ response: {} });
+    } catch (err) {
+      return saveError(err);
     }
+    await get().fetchLeadDetails(id);
+    return null;
   },
 
-  editLeadFollowUp: async (id: number | string, followUpId: number | string, payload: any): Promise<boolean> => {
+  editLeadFollowUp: async (id: number | string, followUpId: number | string, payload: any): Promise<string | null> => {
     try {
       const response = await LeadService.editFollowUp(id, followUpId, payload);
-      if (response.success) {
-        await get().fetchLeadDetails(id);
-        return true;
-      }
-      return false;
-    } catch {
-      return false;
+      if (!response.success) return response.message || saveError({ response: {} });
+    } catch (err) {
+      return saveError(err);
     }
+    await get().fetchLeadDetails(id);
+    return null;
   },
 
   deleteLeadFollowUp: async (id: number | string, followUpId: number | string): Promise<boolean> => {
@@ -289,9 +289,9 @@ export const useLeadStore = create<LeadState>((set, get) => ({
     }
   },
 
-  updateLeadStage: async (id: number | string, stage: string): Promise<boolean> => {
+  updateLeadStage: async (id: number | string, stage: string, stageReason?: string): Promise<boolean> => {
     try {
-      const response = await LeadService.updateLeadStage(id, stage);
+      const response = await LeadService.updateLeadStage(id, stage, stageReason);
       if (response && response.success !== false) {
         await get().fetchLeadDetails(id);
         return true;

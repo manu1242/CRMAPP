@@ -26,8 +26,13 @@ import {
     Check,
     Paperclip,
 } from 'lucide-react-native';
+import { DateField } from '../../../../components/DateTimeField';
+import { nowInCrm } from '../../../../utils/crmDateTime';
 import Toast from 'react-native-toast-message';
 import * as ImagePicker from 'expo-image-picker';
+import { optimizePickerResult } from '../../../../utils/imageOptimizer';
+
+import { photoLibraryAccess } from '../../../../utils/photoLibraryAccess';
 import * as DocumentPicker from 'expo-document-picker';
 import { useTheme } from '../../../../contexts/ThemeContext';
 import { getAdminTheme } from '../../../../theme/adminTheme';
@@ -45,6 +50,7 @@ import { PropertyService } from '../../../../admin/services/PropertyService';
 import { LeadItem } from '../../../../admin/models/LeadTypes';
 import { PropertyItem } from '../../../../admin/models/PropertyTypes';
 import { PropertyFloor, PropertyFlat } from '../../../../admin/models/QuoatationTypes';
+import { savedToast } from '../../../../utils/emailOutcome';
 
 const PAYMENT_TYPES = ['EMI', 'Lump Sum', 'Bank Finance', 'Self Funding'];
 const BOOKING_DOC_TYPES = ['Aadhar', 'PAN', 'Agreement', 'Cheque', 'Passport', 'Allotment Letter', 'Salary Slip', 'Bank Statement', 'Other'];
@@ -200,7 +206,7 @@ export default function CreateBookingScreen() {
     const [totalAmount, setTotalAmount] = useState('5000000');
     const [paymentType, setPaymentType] = useState('EMI');
     const [notes, setNotes] = useState('');
-    const [agreementDate, setAgreementDate] = useState(new Date().toISOString().split('T')[0]);
+    const [agreementDate, setAgreementDate] = useState(nowInCrm().date);
     const [possessionDate, setPossessionDate] = useState(() => {
         const d = new Date();
         d.setFullYear(d.getFullYear() + 2);
@@ -352,17 +358,17 @@ export default function CreateBookingScreen() {
     const handlePickImage = async () => {
         setPickerModalOpen(false);
         try {
-            const permission = await ImagePicker.requestMediaLibraryPermissionsAsync();
+            const permission = await photoLibraryAccess();
             if (!permission.granted) {
                 Alert.alert('Permission Denied', 'We need photo library permission to upload images.');
                 return;
             }
 
-            const result = await ImagePicker.launchImageLibraryAsync({
+            const result = await optimizePickerResult(await ImagePicker.launchImageLibraryAsync({
                 mediaTypes: ['images'],
                 allowsEditing: false,
                 quality: 0.8,
-            });
+            }));
 
             if (!result.canceled && result.assets && result.assets.length > 0) {
                 const asset = result.assets[0];
@@ -388,10 +394,10 @@ export default function CreateBookingScreen() {
                 return;
             }
 
-            const result = await ImagePicker.launchCameraAsync({
+            const result = await optimizePickerResult(await ImagePicker.launchCameraAsync({
                 allowsEditing: false,
                 quality: 0.8,
-            });
+            }));
 
             if (!result.canceled && result.assets && result.assets.length > 0) {
                 const asset = result.assets[0];
@@ -456,8 +462,8 @@ export default function CreateBookingScreen() {
         };
 
         createBookingMutation.mutate(payload, {
-            onSuccess: () => {
-                Toast.show({ type: 'success', text1: 'Success', text2: 'Property booking created successfully!' });
+            onSuccess: (res: any) => {
+                Toast.show(savedToast(res, 'Booking created'));
                 router.replace('/admin/SalesUnit/bookings');
             },
             onError: (err: any) => {
@@ -725,33 +731,17 @@ export default function CreateBookingScreen() {
                         {/* Agreement Date */}
                         <View>
                             <Text style={[styles.inputLabel, { color: theme.textSecondary }]}>
-                                Agreement Date (YYYY-MM-DD) <Text style={{ color: '#ef4444' }}>*</Text>
+                                Agreement Date <Text style={{ color: '#ef4444' }}>*</Text>
                             </Text>
-                            <View style={[styles.inputRow, { backgroundColor: theme.inputBg, borderColor: theme.border }]}>
-                                <TextInput
-                                    style={[styles.textInput, { color: theme.textPrimary }]}
-                                    placeholder="YYYY-MM-DD"
-                                    placeholderTextColor={theme.textMuted}
-                                    value={agreementDate}
-                                    onChangeText={setAgreementDate}
-                                />
-                            </View>
+                            <DateField label="Agreement date" value={agreementDate} onChange={setAgreementDate} style={[styles.inputRow, { backgroundColor: theme.inputBg, borderColor: theme.border }]} />
                         </View>
 
                         {/* Possession Date */}
                         <View>
                             <Text style={[styles.inputLabel, { color: theme.textSecondary }]}>
-                                Expected Possession Date (YYYY-MM-DD) <Text style={{ color: '#ef4444' }}>*</Text>
+                                Expected Possession Date <Text style={{ color: '#ef4444' }}>*</Text>
                             </Text>
-                            <View style={[styles.inputRow, { backgroundColor: theme.inputBg, borderColor: theme.border }]}>
-                                <TextInput
-                                    style={[styles.textInput, { color: theme.textPrimary }]}
-                                    placeholder="YYYY-MM-DD"
-                                    placeholderTextColor={theme.textMuted}
-                                    value={possessionDate}
-                                    onChangeText={setPossessionDate}
-                                />
-                            </View>
+                            <DateField label="Possession date" value={possessionDate} onChange={setPossessionDate} style={[styles.inputRow, { backgroundColor: theme.inputBg, borderColor: theme.border }]} />
                         </View>
                     </View>
 

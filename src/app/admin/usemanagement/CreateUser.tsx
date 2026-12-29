@@ -20,7 +20,10 @@ import {
 import { userManagementService } from '../../../admin/services/userManagementService';
 import { useBottomNavSpacing } from '../../../hooks/useBottomNavSpacing';
 import { usePermissions } from '../../../authorization/hooks/usePermission';
+import { useUserStore } from '../../../admin/store/useUserStore';
 
+import { useAuthStore } from '../../../auth/store/authStore';
+import PasswordInput from '../../../auth/components/PasswordInput';
 export default function CreateUser() {
     const router = useRouter();
     const { isDark } = useTheme();
@@ -31,6 +34,7 @@ export default function CreateUser() {
     const canCreateUser = isAdmin || isPartner || (hasModuleAccess('User Management') && can('Create', '/admin/usemanagement/ManageUsers'));
 
     useEffect(() => {
+        if (!useAuthStore.getState().isAuthenticated) return; // logged out: AuthGuard handles routing
         if (!canCreateUser) {
             router.replace('/admin/dashboard');
         }
@@ -52,7 +56,10 @@ export default function CreateUser() {
         isActive: true,
     });
 
-    const availableRoles = isPartner ? ['Agent', 'Sales'] : ['Admin', 'Agent', 'Partner', 'Sales'];
+
+    // Web ViewBag.Roles: the role list the API scopes for this user (custom roles included)
+    const storeRoles = useUserStore((s) => s.availableRoles);
+    const availableRoles: string[] = (storeRoles.length ? storeRoles : (isPartner ? ['Agent', 'Sales'] : ['Admin', 'Agent', 'Partner', 'Sales']));
 
     const handleCreateUser = async () => {
         if (!form.username.trim() || !form.email.trim() || !form.password.trim()) {
@@ -134,7 +141,7 @@ export default function CreateUser() {
                 </Text>
             </View>
 
-            <ScrollView
+            <ScrollView keyboardShouldPersistTaps="handled"
                 style={{ flex: 1 }}
                 contentContainerStyle={{ padding: 16, paddingBottom: bottomSpacing, flexGrow: 1 }}
                 showsVerticalScrollIndicator={false}
@@ -201,22 +208,20 @@ export default function CreateUser() {
                         <Text style={{ fontSize: 11, fontWeight: '700', color: subTextColor }}>
                             PASSWORD *
                         </Text>
-                        <TextInput
-                            style={{
+                        <PasswordInput
+                            containerStyle={{
                                 height: 44,
                                 borderRadius: 10,
                                 borderWidth: 1,
                                 borderColor: borderCol,
                                 paddingHorizontal: 12,
-                                color: textColor,
                                 backgroundColor: bgColor,
-                                fontSize: 13,
                             }}
-                            secureTextEntry
                             placeholder="Min 6 characters"
                             placeholderTextColor={subTextColor}
                             value={form.password}
                             onChangeText={(val) => setForm((prev) => ({ ...prev, password: val }))}
+                            style={{ fontSize: 13 }}
                         />
                     </View>
 
@@ -247,7 +252,7 @@ export default function CreateUser() {
                     {/* Role Selection */}
                     <View style={{ gap: 6 }}>
                         <Text style={{ fontSize: 11, fontWeight: '700', color: subTextColor }}>USER ROLE</Text>
-                        <View style={{ flexDirection: 'row', gap: 8 }}>
+                        <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
                             {availableRoles.map((r) => {
                                 const selected = form.role === r;
                                 return (
@@ -255,7 +260,7 @@ export default function CreateUser() {
                                         key={r}
                                         onPress={() => setForm((prev) => ({ ...prev, role: r }))}
                                         style={{
-                                            flex: 1,
+                                            paddingHorizontal: 14,
                                             paddingVertical: 10,
                                             borderRadius: 10,
                                             alignItems: 'center',

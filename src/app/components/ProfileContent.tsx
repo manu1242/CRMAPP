@@ -51,8 +51,6 @@ import {
   HelpCircle,
   Trash2,
   AlertTriangle,
-  Eye,
-  EyeOff,
   Check,
   X,
   ShieldAlert,
@@ -65,6 +63,7 @@ import { BrandingService } from '../../admin/services/BrandingService';
 import AppFooter from '../../auth/components/AppFooter';
 import { NotificationService } from '../../Services/NotificationService';
 import { EXTERNAL_LINKS, openExternalLink } from '../../config/externalLinks';
+import PasswordInput from '../../auth/components/PasswordInput';
 
 export default function ProfileContent() {
   const router = useRouter();
@@ -189,7 +188,6 @@ export default function ProfileContent() {
   // Delete Account State & Handlers
   const [deleteAccountModalVisible, setDeleteAccountModalVisible] = useState(false);
   const [deletePassword, setDeletePassword] = useState('');
-  const [showDeletePassword, setShowDeletePassword] = useState(false);
   const [deleteReason, setDeleteReason] = useState('');
   const [deleteConfirmed, setDeleteConfirmed] = useState(false);
   const [isDeletingAccount, setIsDeletingAccount] = useState(false);
@@ -197,7 +195,6 @@ export default function ProfileContent() {
 
   const handleOpenDeleteModal = useCallback(() => {
     setDeletePassword('');
-    setShowDeletePassword(false);
     setDeleteReason('');
     setDeleteConfirmed(false);
     setDeleteError(null);
@@ -266,7 +263,7 @@ export default function ProfileContent() {
   return (
     <View style={{ flex: 1, backgroundColor: isDark ? bgColor : '#ffffff' }}>
       <StatusBar barStyle="light-content" translucent backgroundColor="transparent" />
-      <ScrollView
+      <ScrollView keyboardShouldPersistTaps="handled"
         style={{ flex: 1 }}
         contentContainerStyle={{ flexGrow: 1, paddingBottom: 120 }}
         refreshControl={
@@ -769,6 +766,45 @@ export default function ProfileContent() {
                     {/* Thin divider between items */}
                     <View style={{ height: 1, backgroundColor: isDark ? borderCol : '#f0f0f0', marginLeft: 52 }} />
 
+                    {/* Notification settings */}
+                    {!isSuperAdmin && (
+                    <TouchableOpacity
+                      activeOpacity={0.6}
+                      onPress={() => router.push('/admin/settings/notifications' as any)}
+                      style={{
+                        flexDirection: 'row',
+                        alignItems: 'center',
+                        paddingVertical: 13,
+                        paddingHorizontal: 4,
+                      }}
+                    >
+                      <View
+                        style={{
+                          width: 36,
+                          height: 36,
+                          borderRadius: 10,
+                          backgroundColor: isDark ? 'rgba(16, 185, 129, 0.1)' : '#ECFDF5',
+                          justifyContent: 'center',
+                          alignItems: 'center',
+                        }}
+                      >
+                        <Bell size={16} color={isDark ? '#34D399' : '#059669'} />
+                      </View>
+                      <View style={{ flex: 1, marginLeft: 12 }}>
+                        <Text style={{ fontSize: 14, fontWeight: '500', color: textColor }}>
+                          Notification settings
+                        </Text>
+                        <Text style={{ fontSize: 11, color: subTextColor, marginTop: 2 }}>
+                          Check that alerts reach this phone
+                        </Text>
+                      </View>
+                      <ChevronRight size={16} color={subTextColor} />
+                    </TouchableOpacity>
+                    )}
+
+                    {/* Thin divider between items */}
+                    <View style={{ height: 1, backgroundColor: isDark ? borderCol : '#f0f0f0', marginLeft: 52 }} />
+
                     {/* Request Account Details (GDPR / Data Transparency) */}
                     <TouchableOpacity
                       activeOpacity={0.6}
@@ -1168,7 +1204,7 @@ export default function ProfileContent() {
             </View>
 
             {/* Modal Body */}
-            <ScrollView style={{ padding: 18, maxHeight: 380 }} showsVerticalScrollIndicator={false}>
+            <ScrollView keyboardShouldPersistTaps="handled" style={{ padding: 18, maxHeight: 380 }} showsVerticalScrollIndicator={false}>
 
               {/* Workspace Suspension Warning */}
               <View style={{
@@ -1205,21 +1241,19 @@ export default function ProfileContent() {
                 height: 44,
                 marginBottom: 14,
               }}>
-                <TextInput
+                <PasswordInput
                   style={{ flex: 1, fontSize: 14, color: textColor }}
                   placeholder="Enter your current password"
                   placeholderTextColor={subTextColor}
-                  secureTextEntry={!showDeletePassword}
                   value={deletePassword}
                   onChangeText={(text) => {
                     setDeletePassword(text);
                     if (deleteError) setDeleteError(null);
                   }}
                   editable={!isDeletingAccount}
+                  containerStyle={{ flex: 1 }}
+                  subject="current password"
                 />
-                <TouchableOpacity onPress={() => setShowDeletePassword(!showDeletePassword)} style={{ padding: 4 }}>
-                  {showDeletePassword ? <EyeOff size={16} color={subTextColor} /> : <Eye size={16} color={subTextColor} />}
-                </TouchableOpacity>
               </View>
 
               {/* Reason for deletion */}
@@ -1430,7 +1464,7 @@ export default function ProfileContent() {
                 </Text>
               </View>
             ) : accountDetailsData ? (
-              <ScrollView style={{ padding: 18 }} showsVerticalScrollIndicator={false}>
+              <ScrollView keyboardShouldPersistTaps="handled" style={{ padding: 18 }} showsVerticalScrollIndicator={false}>
                 {/* Meta Header */}
                 <View style={{
                   flexDirection: 'row',

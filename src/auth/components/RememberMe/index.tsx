@@ -23,7 +23,7 @@ export default function RememberMe({ checked, onChange }: RememberMeProps) {
       >
         {checked && <View className="w-2 h-2 rounded-sm" style={{ backgroundColor: '#ffffff' }} />}
       </View>
-      <Text className="text-sm" style={{ color: colors.textSecondary }}>Remember me</Text>
+      <Text className="text-sm" style={{ color: colors.textSecondary }}>Keep me signed in for 30 days</Text>
     </TouchableOpacity>
   );
 }

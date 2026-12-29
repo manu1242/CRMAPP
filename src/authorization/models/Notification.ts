@@ -8,6 +8,9 @@ export interface NotificationItem {
   priority?: string;
   relatedEntityType?: string;
   relatedEntityId?: number | string;
+  /** The lead behind the alert (a reminder's relatedEntityId is the follow-up, not the lead). */
+  leadId?: number | null;
+  followUpId?: number | null;
   isRead?: boolean;
   createdOn: string;
   createdOnFormatted?: string;

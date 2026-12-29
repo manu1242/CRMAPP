@@ -44,6 +44,9 @@ import {
 } from 'lucide-react-native';
 import Toast from 'react-native-toast-message';
 import * as ImagePicker from 'expo-image-picker';
+import { optimizePickerResult } from '../../../utils/imageOptimizer';
+
+import { photoLibraryAccess } from '../../../utils/photoLibraryAccess';
 import * as DocumentPicker from 'expo-document-picker';
 
 import { useTheme } from '../../../contexts/ThemeContext';
@@ -61,6 +64,7 @@ import PropertyImageGallery from '../../../admin/components/PropertyImageGallery
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { useBottomNavSpacing } from '../../../hooks/useBottomNavSpacing';
+import { usePermissions } from '../../../authorization/hooks/usePermission';
 
 const DOCUMENT_TYPES = ['Title Deed', 'NOC', 'Building Plan', 'RERA Certificate', 'Other'];
 
@@ -68,6 +72,7 @@ const DOCUMENT_TYPES = ['Title Deed', 'NOC', 'Building Plan', 'RERA Certificate'
 const TAB_INDICES: Record<string, number> = { overview: 0, flats: 1, photos: 2, documents: 3 };
 
 export default function PropertyDetailsScreen() {
+  const { canDelete } = usePermissions();
   const router = useRouter();
   const { id } = useLocalSearchParams();
   const propertyId = id ? (Array.isArray(id) ? id[0] : id) : '';
@@ -262,17 +267,17 @@ export default function PropertyDetailsScreen() {
   // --- PHOTO GALLERY OPERATIONS ---
 
   const handlePickAndUploadImage = async () => {
-    const permissionResult = await ImagePicker.requestMediaLibraryPermissionsAsync();
+    const permissionResult = await photoLibraryAccess();
     if (!permissionResult.granted) {
       Toast.show({ type: 'error', text1: 'Permission Denied', text2: 'Camera roll permission is required to upload images' });
       return;
     }
 
-    const pickerResult = await ImagePicker.launchImageLibraryAsync({
+    const pickerResult = await optimizePickerResult(await ImagePicker.launchImageLibraryAsync({
       mediaTypes: ['images'],
       allowsEditing: false,
       quality: 0.8,
-    });
+    }));
 
     if (pickerResult.canceled) return;
 
@@ -707,7 +712,7 @@ export default function PropertyDetailsScreen() {
         initialIndex={Math.max(0, images.findIndex((img) => img.uploadId === selectedPreviewImageId))}
         onClose={() => setSelectedPreviewImageId(null)}
         onDelete={handleDeleteImage}
-        canDelete={true}
+        canDelete={canDelete('Properties')}
       />
 
       <Toast />

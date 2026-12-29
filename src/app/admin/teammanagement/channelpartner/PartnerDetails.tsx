@@ -24,6 +24,9 @@ import {
 } from '../../../../admin/hooks/useChannelPartners';
 import { ChannelPartnerService } from '../../../../admin/services/ChannelPartnerService';
 import * as ImagePicker from 'expo-image-picker';
+import { optimizePickerResult } from '../../../../utils/imageOptimizer';
+
+import { photoLibraryAccess } from '../../../../utils/photoLibraryAccess';
 import Toast from 'react-native-toast-message';
 import { useQueryClient } from '@tanstack/react-query';
 import { useBottomNavSpacing } from '../../../../hooks/useBottomNavSpacing';
@@ -51,8 +54,10 @@ import {
   Layers,
   Building2,
 } from 'lucide-react-native';
+import { usePermissions } from '../../../../authorization/hooks/usePermission';
 
 export default function PartnerDetailsScreen() {
+  const { canEdit, canDelete } = usePermissions();
   const router = useRouter();
   const { id } = useLocalSearchParams<{ id: string }>();
   const { isDark } = useTheme();
@@ -209,17 +214,17 @@ export default function PartnerDetailsScreen() {
 
   const handlePickDocument = async () => {
     try {
-      const permission = await ImagePicker.requestMediaLibraryPermissionsAsync();
+      const permission = await photoLibraryAccess();
       if (!permission.granted) {
         Alert.alert('Permission Denied', 'We need storage permission to upload documents.');
         return;
       }
 
-      const result = await ImagePicker.launchImageLibraryAsync({
+      const result = await optimizePickerResult(await ImagePicker.launchImageLibraryAsync({
         mediaTypes: ['images', 'videos'],
         allowsEditing: false,
         quality: 0.8,
-      });
+      }));
 
       if (!result.canceled && result.assets && result.assets.length > 0) {
         const asset = result.assets[0];
@@ -536,6 +541,7 @@ export default function PartnerDetailsScreen() {
           >
             <Edit2 size={16} color={brandColor} />
           </TouchableOpacity>
+          {canDelete('ManageUsers/PartnerApproval') && (
           <TouchableOpacity
             onPress={handleDeletePartner}
             style={{
@@ -548,6 +554,7 @@ export default function PartnerDetailsScreen() {
           >
             <Trash2 size={16} color="#ef4444" />
           </TouchableOpacity>
+          )}
         </View>
       </View>
 
@@ -884,6 +891,7 @@ export default function PartnerDetailsScreen() {
                       </TouchableOpacity>
 
                       {/* Delete Action */}
+                      {canDelete('ManageUsers/PartnerApproval') && (
                       <TouchableOpacity
                         onPress={() => handleDeleteDocument(doc.documentId, doc.documentName)}
                         style={{
@@ -896,11 +904,13 @@ export default function PartnerDetailsScreen() {
                       >
                         <Trash2 size={14} color="#ef4444" />
                       </TouchableOpacity>
+                      )}
                     </View>
                   </View>
 
                   {doc.verificationStatus.toLowerCase() !== 'approved' && (
                     <View style={{ flexDirection: 'row', gap: 8 }}>
+                      {canEdit('ManageUsers/PartnerApproval') && (
                       <TouchableOpacity
                         onPress={() => handleApproveDocument(doc.documentId)}
                         disabled={busyKey === `doc:${doc.documentId}`}
@@ -908,7 +918,8 @@ export default function PartnerDetailsScreen() {
                       >
                         <Text style={{ fontSize: 11, fontWeight: '700', color: '#10b981' }}>Approve</Text>
                       </TouchableOpacity>
-                      {doc.verificationStatus.toLowerCase() !== 'rejected' && (
+                      )}
+                      {canEdit('ManageUsers/PartnerApproval') && doc.verificationStatus.toLowerCase() !== 'rejected' && (
                         <TouchableOpacity
                           onPress={() => { setDocRejectReason(''); setDocRejectTarget({ id: doc.documentId, name: doc.documentName }); }}
                           disabled={busyKey === `doc:${doc.documentId}`}
@@ -943,6 +954,7 @@ export default function PartnerDetailsScreen() {
         {/* Partner Approve / Reject (web Channel Partner actions) */}
         {(partner.status === 'Pending' || !partner.status || partner.status === 'Rejected') && (
           <View style={{ flexDirection: 'row', gap: 10 }}>
+            {canEdit('ManageUsers/PartnerApproval') && (
             <TouchableOpacity
               onPress={() => handlePartnerAction('approve')}
               disabled={busyKey != null}
@@ -950,7 +962,8 @@ export default function PartnerDetailsScreen() {
             >
               {busyKey === 'approve' ? <ActivityIndicator color="#fff" /> : <Text style={{ color: '#fff', fontSize: 13, fontWeight: '700' }}>Approve Partner</Text>}
             </TouchableOpacity>
-            {partner.status !== 'Rejected' && (
+            )}
+            {canEdit('ManageUsers/PartnerApproval') && partner.status !== 'Rejected' && (
               <TouchableOpacity
                 onPress={() => handlePartnerAction('reject')}
                 disabled={busyKey != null}

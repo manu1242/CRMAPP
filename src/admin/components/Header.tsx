@@ -1,6 +1,6 @@
 import React, { useState, useCallback, useMemo } from 'react';
 import { View, Text, TouchableOpacity, Image, Animated } from 'react-native';
-import { Menu, Moon, Sun, Bell, Coins } from 'lucide-react-native';
+import { Bell, Coins, Search } from 'lucide-react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useTheme } from '../../contexts/ThemeContext';
 import { getAdminTheme } from '../../theme/adminTheme';
@@ -14,17 +14,18 @@ import ReferralWalletSidebar from '../../app/components/ReferralWalletSidebar';
 import UserMenuModal from '../../app/components/UserMenuModal';
 import { useHeaderScrollStore } from '../store/useHeaderScrollStore';
 import { useResponsive } from '../../hooks/useResponsive';
+import { usePermissionStore } from '../../authorization/store/permissionStore';
+import { roleLabel } from '../../utils/roleLabel';
 
-interface HeaderProps {
-  onMenuPress?: () => void;
-}
-
-const Header = React.memo(({ onMenuPress }: HeaderProps) => {
+const Header = React.memo(() => {
   const router = useRouter();
-  const { isDark, toggleTheme } = useTheme();
+  const { isDark } = useTheme();
   const insets = useSafeAreaInsets();
   const adminTheme = getAdminTheme(isDark);
   const user = useAuthStore((state) => state.user);
+  // Current role from the server (kept up to date by permission sync), else the login token's role
+  const syncedRole = usePermissionStore((state) => state.myPermissions?.role);
+  const roleTitle = roleLabel(syncedRole || user?.role);
   const { isSmallPhone } = useResponsive();
 
   const [isRewardsOpen, setIsRewardsOpen] = useState(false);
@@ -88,35 +89,27 @@ const Header = React.memo(({ onMenuPress }: HeaderProps) => {
   return (
     <Animated.View style={[containerStyle, { marginTop: headerOffset, opacity: headerOpacity, overflow: 'hidden' }]}>
       <View style={{ flexDirection: 'row', alignItems: 'center', gap: isSmallPhone ? 6 : 10 }}>
-        {onMenuPress && (
-          <TouchableOpacity onPress={onMenuPress} style={{ padding: 4 }}>
-            <Menu size={isSmallPhone ? 22 : 24} color={adminTheme.textPrimary} />
-          </TouchableOpacity>
-        )}
-        <Text style={{ color: adminTheme.textPrimary, fontWeight: '700', fontSize: isSmallPhone ? 15 : 16 }}>
-          Admin
+        <Text
+          numberOfLines={1}
+          style={{ color: adminTheme.textPrimary, fontWeight: '700', fontSize: isSmallPhone ? 15 : 16, maxWidth: isSmallPhone ? 130 : 180 }}
+        >
+          {roleTitle}
         </Text>
       </View>
 
       <View style={{ flexDirection: 'row', alignItems: 'center', gap: isSmallPhone ? 8 : 12 }}>
-
-
-        {/* Dark/Light Mode Toggle */}
+        {/* Global search (web header search) */}
         <TouchableOpacity
           onPress={() => {
-            triggerHaptic('medium');
-            toggleTheme();
+            triggerHaptic('light');
+            router.navigate('/admin/search' as any);
           }}
           style={{ padding: 4 }}
           accessibilityRole="button"
-          accessibilityLabel="Toggle dark/light mode"
+          accessibilityLabel="Search"
           activeOpacity={0.7}
         >
-          {isDark ? (
-            <Sun size={20} color={adminTheme.textSecondary} />
-          ) : (
-            <Moon size={20} color={adminTheme.textSecondary} />
-          )}
+          <Search size={20} color={adminTheme.textSecondary} />
         </TouchableOpacity>
 
         {/* Notifications Icon (Navigates to dedicated screen) */}

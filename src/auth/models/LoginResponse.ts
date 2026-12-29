@@ -33,6 +33,9 @@ export interface LoginResponse {
   /** Payload — present only on success */
   data?: {
     token: string;
+    /** Rotating refresh token used to renew `token` (POST /api/v1/auth/refresh). */
+    refreshToken?: string;
+    expires?: string;
     user: LoginUser;
   };
 }

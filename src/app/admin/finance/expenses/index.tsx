@@ -13,11 +13,8 @@ import {
     KeyboardAvoidingView,
     RefreshControl,
 } from 'react-native';
-import { useRouter } from 'expo-router';
 import {
-    ArrowLeft,
     Plus,
-    Search,
     X,
     ChevronDown,
     ChevronLeft,
@@ -27,17 +24,16 @@ import {
     FileSpreadsheet,
     FileText,
     Coins,
-    RotateCcw,
     Layers,
     Calendar,
-    Check,
     CreditCard,
     Filter,
-    Download,
     TrendingDown,
     TrendingUp,
     UserCheck,
 } from 'lucide-react-native';
+import { DateField } from '../../../../components/DateTimeField';
+import { nowInCrm } from '../../../../utils/crmDateTime';
 import { useTheme } from '../../../../contexts/ThemeContext';
 import { getAdminTheme } from '../../../../theme/adminTheme';
 import { useBottomNavSpacing } from '../../../../hooks/useBottomNavSpacing';
@@ -50,6 +46,9 @@ import {
     useDeleteExpense,
 } from '../../../../admin/hooks/useExpenses';
 import { ExpenseItem } from '../../../../admin/models/ExpenseTypes';
+import FilterSheet from '../../../../admin/components/FilterSheet';
+import ScreenHeader from '../../../../admin/components/ScreenHeader';
+import { usePermissions } from '../../../../authorization/hooks/usePermission';
 
 // Web matching category definitions & calibrated colors
 const EXPENSE_CATEGORIES = [
@@ -139,7 +138,7 @@ function formatCurrency(amount: number) {
 }
 
 export default function ExpensesScreen() {
-    const router = useRouter();
+  const { canCreate, canEdit, canDelete } = usePermissions();
     const { isDark } = useTheme();
     const theme = getAdminTheme(isDark);
     const { bottomSpacing } = useBottomNavSpacing();
@@ -147,6 +146,7 @@ export default function ExpensesScreen() {
     // Filter & Pagination States
     const [searchInput, setSearchInput] = useState('');
     const [searchQuery, setSearchQuery] = useState('');
+    const [isFilterSheetOpen, setFilterSheetOpen] = useState(false);
     const [selectedCategory, setSelectedCategory] = useState('All');
     const [dateRangeType, setDateRangeType] = useState('This Month');
     const [fromDate, setFromDate] = useState('');
@@ -283,7 +283,7 @@ export default function ExpensesScreen() {
     const [formMode, setFormMode] = useState<'add' | 'edit'>('add');
     const [formCategory, setFormCategory] = useState('Marketing');
     const [formAmount, setFormAmount] = useState('');
-    const [formDate, setFormDate] = useState(() => new Date().toISOString().split('T')[0]);
+    const [formDate, setFormDate] = useState(() => nowInCrm().date);
     const [formDescription, setFormDescription] = useState('');
     const [isCategoryDropdownOpen, setCategoryDropdownOpen] = useState(false);
 
@@ -331,7 +331,7 @@ export default function ExpensesScreen() {
                     mode,
                 };
             }),
-            fileName: `Expenses_Report_${new Date().toISOString().split('T')[0]}`,
+            fileName: `Expenses_Report_${nowInCrm().date}`,
             columns: [
                 { header: 'Expense ID', key: 'expenseId' },
                 { header: 'Category', key: 'type' },
@@ -359,7 +359,7 @@ export default function ExpensesScreen() {
                     mode,
                 };
             }),
-            fileName: `Expenses_Report_${new Date().toISOString().split('T')[0]}`,
+            fileName: `Expenses_Report_${nowInCrm().date}`,
             sheetName: 'Expenses',
             columns: [
                 { header: 'Expense ID', key: 'expenseId' },
@@ -453,7 +453,7 @@ export default function ExpensesScreen() {
         setFormCategory('Marketing');
         setFormAmount('');
         setFormDescription('');
-        setFormDate(new Date().toISOString().split('T')[0]);
+        setFormDate(nowInCrm().date);
         setFormModalOpen(true);
     };
 
@@ -463,7 +463,7 @@ export default function ExpensesScreen() {
         setFormCategory(item.type || 'Marketing');
         setFormAmount(item.amount.toString());
         setFormDescription(item.description || '');
-        setFormDate(item.date ? item.date.split('T')[0] : new Date().toISOString().split('T')[0]);
+        setFormDate(item.date ? item.date.split('T')[0] : nowInCrm().date);
         setDetailModalOpen(false);
         setFormModalOpen(true);
     };
@@ -475,6 +475,8 @@ export default function ExpensesScreen() {
         setCategoryDropdownOpen(false);
     };
 
+    const activeFilterCount = (selectedCategory !== 'All' ? 1 : 0) + (dateRangeType !== 'This Month' ? 1 : 0) + (sortFilter !== 'newest' ? 1 : 0);
+
     const isAnyFilterActive =
         selectedCategory !== 'All' ||
         dateRangeType !== 'This Month' ||
@@ -484,18 +486,56 @@ export default function ExpensesScreen() {
     return (
         <View style={[styles.container, { backgroundColor: theme.primaryBg }]}>
 
-            {/* Screen Header Bar with Back Handler */}
-            <View style={[styles.screenHeader, { backgroundColor: theme.primaryBg, borderBottomColor: theme.border }]}>
-                <TouchableOpacity
-                    onPress={() => router.back()}
-                    style={styles.backBtn}
-                    hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
-                    accessibilityLabel="Back"
-                >
-                    <ArrowLeft size={22} color={theme.textPrimary} />
-                </TouchableOpacity>
-                <Text style={[styles.screenHeaderTitle, { color: theme.textPrimary }]}>Expenses</Text>
-            </View>
+            {/* Shared list header: back · title · actions · search (tap → full-width search bar) */}
+            <ScreenHeader
+                title="Expenses"
+                actions={[
+                    ...(canCreate('Expenses') ? [{ key: 'add', icon: Plus, label: 'New expense', primary: true, onPress: openAddForm }] : []),
+                    { key: 'filter', icon: Filter, label: 'Filters', onPress: () => setFilterSheetOpen(true), active: activeFilterCount > 0, badge: activeFilterCount || undefined },
+                ]}
+                menu={[
+                    { key: 'excel', label: 'Export Excel (.xlsx)', icon: FileSpreadsheet, onPress: handleExportExcel },
+                    { key: 'csv', label: 'Export CSV (.csv)', icon: FileText, onPress: handleExportCSV },
+                ]}
+                search={{
+                    value: searchInput,
+                    onChangeText: setSearchInput,
+                    onSubmit: handleSearchSubmit,
+                    onClear: () => { setSearchInput(''); setSearchQuery(''); setPage(1); },
+                    placeholder: 'Search description, payee, or category...',
+                }}
+            />
+
+            {/* All filters in one sheet (header filter icon) */}
+            <FilterSheet
+                visible={isFilterSheetOpen}
+                onClose={() => setFilterSheetOpen(false)}
+                canReset={activeFilterCount > 0}
+                onReset={() => { resetFilters(); setFilterSheetOpen(false); }}
+                sections={[
+                    {
+                        key: 'category',
+                        title: 'Category',
+                        options: [{ value: 'All', label: 'All' }, ...EXPENSE_CATEGORIES.map((c) => ({ value: c.value, label: c.value }))],
+                        selected: selectedCategory,
+                        onSelect: (v) => { setSelectedCategory(v); setPage(1); },
+                    },
+                    {
+                        key: 'date',
+                        title: 'Date range',
+                        options: DATE_RANGE_OPTIONS.map((d) => ({ value: d, label: d })),
+                        selected: dateRangeType,
+                        onSelect: (v) => { setDateRangeType(v); setPage(1); },
+                    },
+                    {
+                        key: 'sort',
+                        title: 'Sort by',
+                        options: SORT_OPTIONS.map((o) => ({ value: o.key, label: o.label })),
+                        selected: sortFilter,
+                        onSelect: (v) => { setSortFilter(v as typeof sortFilter); setPage(1); },
+                    },
+                ]}
+            />
 
             <ScrollView
                 showsVerticalScrollIndicator={false}
@@ -522,18 +562,18 @@ export default function ExpensesScreen() {
                             styles.hStatCard,
                             {
                                 backgroundColor: theme.secondaryBg,
-                                borderColor: isDark ? 'rgba(225, 29, 72, 0.3)' : '#fecdd3',
+                                borderColor: theme.border,
                             }
                         ]}>
                             <View style={styles.hStatCardTop}>
-                                <View style={[styles.hStatIconWrap]}>
-                                    <TrendingDown size={13} color="#e11d48" />
+                                <View style={[styles.hStatIconWrap, { backgroundColor: theme.inputBg }]}>
+                                    <TrendingDown size={13} color={theme.textSecondary} />
                                 </View>
-                                <View style={[styles.hBadge, { backgroundColor: isDark ? 'rgba(225, 29, 72, 0.15)' : '#ffe4e6' }]}>
-                                    <Text style={[styles.hBadgeText, { color: '#e11d48' }]}>Total</Text>
+                                <View style={[styles.hBadge, { backgroundColor: theme.inputBg }]}>
+                                    <Text style={[styles.hBadgeText, { color: theme.textSecondary }]}>Total</Text>
                                 </View>
                             </View>
-                            <Text style={[styles.hStatValue, { color: '#e11d48' }]} numberOfLines={1}>
+                            <Text style={[styles.hStatValue, { color: theme.textPrimary }]} numberOfLines={1}>
                                 {formatCurrency(statsTotalExpenses)}
                             </Text>
                             <Text style={[styles.hStatLabel, { color: theme.textSecondary }]}>TOTAL EXPENSES</Text>
@@ -548,10 +588,10 @@ export default function ExpensesScreen() {
                             }
                         ]}>
                             <View style={styles.hStatCardTop}>
-                                <View style={[styles.hStatIconWrap]}>
-                                    <Layers size={13} color={theme.brand} />
+                                <View style={[styles.hStatIconWrap, { backgroundColor: theme.inputBg }]}>
+                                    <Layers size={13} color={theme.textSecondary} />
                                 </View>
-                                <View style={[styles.hBadge, { backgroundColor: isDark ? 'rgba(255, 255, 255, 0.06)' : '#f1f5f9' }]}>
+                                <View style={[styles.hBadge, { backgroundColor: theme.inputBg }]}>
                                     <Text style={[styles.hBadgeText, { color: theme.textSecondary }]}>Logs</Text>
                                 </View>
                             </View>
@@ -566,18 +606,18 @@ export default function ExpensesScreen() {
                             styles.hStatCard,
                             {
                                 backgroundColor: theme.secondaryBg,
-                                borderColor: isDark ? 'rgba(234, 88, 12, 0.3)' : '#fed7aa',
+                                borderColor: theme.border,
                             }
                         ]}>
                             <View style={styles.hStatCardTop}>
-                                <View style={[styles.hStatIconWrap]}>
-                                    <Coins size={13} color="#ea580c" />
+                                <View style={[styles.hStatIconWrap, { backgroundColor: theme.inputBg }]}>
+                                    <Coins size={13} color={theme.textSecondary} />
                                 </View>
-                                <View style={[styles.hBadge, { backgroundColor: isDark ? 'rgba(234, 88, 12, 0.15)' : '#ffedd5' }]}>
-                                    <Text style={[styles.hBadgeText, { color: '#ea580c' }]}>Agents</Text>
+                                <View style={[styles.hBadge, { backgroundColor: theme.inputBg }]}>
+                                    <Text style={[styles.hBadgeText, { color: theme.textSecondary }]}>Agents</Text>
                                 </View>
                             </View>
-                            <Text style={[styles.hStatValue, { color: '#ea580c' }]} numberOfLines={1}>
+                            <Text style={[styles.hStatValue, { color: theme.textPrimary }]} numberOfLines={1}>
                                 {statsAgentCommissions}
                             </Text>
                             <Text style={[styles.hStatLabel, { color: theme.textSecondary }]}>COMMISSIONS</Text>
@@ -588,324 +628,23 @@ export default function ExpensesScreen() {
                             styles.hStatCard,
                             {
                                 backgroundColor: theme.secondaryBg,
-                                borderColor: isDark ? 'rgba(139, 92, 246, 0.3)' : '#ddd6fe',
+                                borderColor: theme.border,
                             }
                         ]}>
                             <View style={styles.hStatCardTop}>
-                                <View style={[styles.hStatIconWrap]}>
-                                    <TrendingUp size={13} color="#8b5cf6" />
+                                <View style={[styles.hStatIconWrap, { backgroundColor: theme.inputBg }]}>
+                                    <TrendingUp size={13} color={theme.textSecondary} />
                                 </View>
-                                <View style={[styles.hBadge, { backgroundColor: isDark ? 'rgba(139, 92, 246, 0.15)' : '#ede9fe' }]}>
-                                    <Text style={[styles.hBadgeText, { color: '#8b5cf6' }]}>Average</Text>
+                                <View style={[styles.hBadge, { backgroundColor: theme.inputBg }]}>
+                                    <Text style={[styles.hBadgeText, { color: theme.textSecondary }]}>Average</Text>
                                 </View>
                             </View>
-                            <Text style={[styles.hStatValue, { color: '#8b5cf6' }]} numberOfLines={1}>
+                            <Text style={[styles.hStatValue, { color: theme.textPrimary }]} numberOfLines={1}>
                                 {formatCurrency(statsAvgPerEntry)}
                             </Text>
                             <Text style={[styles.hStatLabel, { color: theme.textSecondary }]}>AVG PER ENTRY</Text>
                         </View>
                     </ScrollView>
-                </View>
-
-                {/* 2. SEARCH BAR WITH PLUS ICON (RIGHT BELOW HORIZONTAL CARDS) */}
-                <View style={styles.searchSection}>
-                    <View style={styles.searchRow}>
-                        <View style={[styles.searchBox, { backgroundColor: theme.inputBg, borderColor: theme.border }]}>
-                            <Search size={16} color={theme.textSecondary} />
-                            <TextInput
-                                style={[styles.searchInput, { color: theme.textPrimary }]}
-                                placeholder="Search description, payee, or category..."
-                                placeholderTextColor={theme.textMuted}
-                                value={searchInput}
-                                onChangeText={setSearchInput}
-                                onSubmitEditing={handleSearchSubmit}
-                                returnKeyType="search"
-                            />
-                            {searchInput ? (
-                                <TouchableOpacity
-                                    onPress={() => { setSearchInput(''); setSearchQuery(''); setPage(1); }}
-                                    hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
-                                >
-                                    <X size={16} color={theme.textSecondary} />
-                                </TouchableOpacity>
-                            ) : null}
-                        </View>
-
-                        {/* Plus button to add new expense */}
-                        <TouchableOpacity
-                            onPress={openAddForm}
-                            style={[styles.addBtn, { backgroundColor: theme.brand }]}
-                            accessibilityLabel="New Expense"
-                            activeOpacity={0.85}
-                        >
-                            <Plus size={20} color="#ffffff" />
-                        </TouchableOpacity>
-                    </View>
-                </View>
-
-                {/* 3. FILTERS TOOLBAR ROW (FILTER ICON + CALENDAR ICON + EXPORT BUTTON) */}
-                <View style={styles.filterSection}>
-                    <View style={styles.filterBarRow}>
-                        {/* Filter Button (Category / Type) */}
-                        <TouchableOpacity
-                            onPress={() => {
-                                setFilterDropdownOpen(!isFilterDropdownOpen);
-                                setDateDropdownOpen(false);
-                                setExportDropdownOpen(false);
-                            }}
-                            activeOpacity={0.8}
-                            style={[
-                                styles.toolbarBtn,
-                                {
-                                    backgroundColor: theme.secondaryBg,
-                                    borderColor: selectedCategory !== 'All' ? theme.brand : theme.border,
-                                },
-                                selectedCategory !== 'All' && {
-                                    backgroundColor: isDark ? 'rgba(37, 99, 235, 0.12)' : '#eff6ff',
-                                }
-                            ]}
-                        >
-                            <Filter size={14} color={selectedCategory !== 'All' ? theme.brand : theme.textSecondary} />
-                            <Text
-                                style={[
-                                    styles.toolbarBtnText,
-                                    { color: selectedCategory !== 'All' ? theme.brand : theme.textPrimary }
-                                ]}
-                                numberOfLines={1}
-                            >
-                                {selectedCategory === 'All' ? 'Filters' : selectedCategory}
-                            </Text>
-                            {selectedCategory !== 'All' && (
-                                <View style={[styles.activeIndicatorDot, { backgroundColor: theme.brand }]} />
-                            )}
-                            <ChevronDown size={13} color={selectedCategory !== 'All' ? theme.brand : theme.textSecondary} />
-                        </TouchableOpacity>
-
-                        {/* Calendar Button (Date Ranges) */}
-                        <TouchableOpacity
-                            onPress={() => {
-                                setDateDropdownOpen(!isDateDropdownOpen);
-                                setFilterDropdownOpen(false);
-                                setExportDropdownOpen(false);
-                            }}
-                            activeOpacity={0.8}
-                            style={[
-                                styles.toolbarBtn,
-                                {
-                                    backgroundColor: theme.secondaryBg,
-                                    borderColor: dateRangeType !== 'This Month' ? '#059669' : theme.border,
-                                },
-                                dateRangeType !== 'This Month' && {
-                                    backgroundColor: isDark ? 'rgba(5, 150, 105, 0.12)' : '#f0fdf4',
-                                }
-                            ]}
-                        >
-                            <Calendar size={14} color={dateRangeType !== 'This Month' ? '#059669' : theme.textSecondary} />
-                            <Text
-                                style={[
-                                    styles.toolbarBtnText,
-                                    { color: dateRangeType !== 'This Month' ? '#059669' : theme.textPrimary }
-                                ]}
-                                numberOfLines={1}
-                            >
-                                {dateRangeType}
-                            </Text>
-                            <ChevronDown size={13} color={dateRangeType !== 'This Month' ? '#059669' : theme.textSecondary} />
-                        </TouchableOpacity>
-
-                        {/* Export Button (Excel / CSV) */}
-                        <TouchableOpacity
-                            onPress={() => {
-                                setExportDropdownOpen(!isExportDropdownOpen);
-                                setFilterDropdownOpen(false);
-                                setDateDropdownOpen(false);
-                            }}
-                            activeOpacity={0.8}
-                            style={[
-                                styles.toolbarBtn,
-                                {
-                                    backgroundColor: theme.secondaryBg,
-                                    borderColor: theme.border,
-                                }
-                            ]}
-                        >
-                            <Download size={14} color={theme.textSecondary} />
-                            <Text style={[styles.toolbarBtnText, { color: theme.textPrimary }]}>Export</Text>
-                            <ChevronDown size={13} color={theme.textSecondary} />
-                        </TouchableOpacity>
-
-                        {/* Reset Button (Visible when filters are active) */}
-                        {isAnyFilterActive && (
-                            <TouchableOpacity
-                                onPress={resetFilters}
-                                activeOpacity={0.8}
-                                style={[styles.resetPillBtn, { backgroundColor: theme.secondaryBg, borderColor: '#fca5a5' }]}
-                                accessibilityLabel="Reset filters"
-                            >
-                                <RotateCcw size={13} color="#ef4444" />
-                            </TouchableOpacity>
-                        )}
-                    </View>
-
-                    {/* SUB DROPDOWN 1: CATEGORY & SORT FILTER */}
-                    {isFilterDropdownOpen && (
-                        <View style={[styles.subDropdownCard, { backgroundColor: theme.secondaryBg, borderColor: theme.border }]}>
-                            <View style={styles.subDropdownHeader}>
-                                <Text style={[styles.subDropdownTitle, { color: theme.textPrimary }]}>Filter by Category</Text>
-                                <TouchableOpacity onPress={() => setFilterDropdownOpen(false)}>
-                                    <X size={15} color={theme.textSecondary} />
-                                </TouchableOpacity>
-                            </View>
-
-                            <ScrollView style={{ maxHeight: 220 }} showsVerticalScrollIndicator={false}>
-                                {/* All option */}
-                                <TouchableOpacity
-                                    onPress={() => { setSelectedCategory('All'); setPage(1); setFilterDropdownOpen(false); }}
-                                    style={[
-                                        styles.subDropdownItem,
-                                        selectedCategory === 'All' && { backgroundColor: isDark ? 'rgba(255,255,255,0.06)' : '#f1f5f9' }
-                                    ]}
-                                >
-                                    <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
-                                        <View style={[styles.subDot, { backgroundColor: theme.brand }]} />
-                                        <Text style={[styles.subDropdownText, { color: theme.textPrimary, fontWeight: selectedCategory === 'All' ? '700' : '500' }]}>
-                                            All Categories
-                                        </Text>
-                                    </View>
-                                    {selectedCategory === 'All' && <Check size={14} color={theme.brand} />}
-                                </TouchableOpacity>
-
-                                {/* Categories */}
-                                {EXPENSE_CATEGORIES.map(cat => {
-                                    const isSelected = selectedCategory.toLowerCase() === cat.value.toLowerCase();
-                                    return (
-                                        <TouchableOpacity
-                                            key={cat.value}
-                                            onPress={() => {
-                                                setSelectedCategory(cat.value);
-                                                setPage(1);
-                                                setFilterDropdownOpen(false);
-                                            }}
-                                            style={[
-                                                styles.subDropdownItem,
-                                                isSelected && { backgroundColor: isDark ? 'rgba(255,255,255,0.06)' : '#f1f5f9' }
-                                            ]}
-                                        >
-                                            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
-                                                <View style={[styles.subDot, { backgroundColor: cat.color }]} />
-                                                <Text style={[styles.subDropdownText, { color: theme.textPrimary, fontWeight: isSelected ? '700' : '500' }]}>
-                                                    {cat.label}
-                                                </Text>
-                                            </View>
-                                            {isSelected && <Check size={14} color={theme.brand} />}
-                                        </TouchableOpacity>
-                                    );
-                                })}
-
-                                {/* Sort Options Divider */}
-                                <View style={[styles.subDropdownDivider, { borderTopColor: theme.border }]} />
-                                <Text style={[styles.subSectionTitle, { color: theme.textSecondary }]}>SORT ORDER</Text>
-                                {SORT_OPTIONS.map(opt => {
-                                    const isSelected = sortFilter === opt.key;
-                                    return (
-                                        <TouchableOpacity
-                                            key={opt.key}
-                                            onPress={() => {
-                                                setSortFilter(opt.key);
-                                                setFilterDropdownOpen(false);
-                                            }}
-                                            style={[
-                                                styles.subDropdownItem,
-                                                isSelected && { backgroundColor: isDark ? 'rgba(255,255,255,0.06)' : '#f1f5f9' }
-                                            ]}
-                                        >
-                                            <Text style={[styles.subDropdownText, { color: theme.textPrimary, fontWeight: isSelected ? '700' : '500' }]}>
-                                                {opt.label}
-                                            </Text>
-                                            {isSelected && <Check size={14} color={theme.brand} />}
-                                        </TouchableOpacity>
-                                    );
-                                })}
-                            </ScrollView>
-                        </View>
-                    )}
-
-                    {/* SUB DROPDOWN 2: DATE RANGE SELECTOR */}
-                    {isDateDropdownOpen && (
-                        <View style={[styles.subDropdownCard, { backgroundColor: theme.secondaryBg, borderColor: theme.border }]}>
-                            <View style={styles.subDropdownHeader}>
-                                <Text style={[styles.subDropdownTitle, { color: theme.textPrimary }]}>Select Date Range</Text>
-                                <TouchableOpacity onPress={() => setDateDropdownOpen(false)}>
-                                    <X size={15} color={theme.textSecondary} />
-                                </TouchableOpacity>
-                            </View>
-
-                            <ScrollView style={{ maxHeight: 220 }} showsVerticalScrollIndicator={false}>
-                                {DATE_RANGE_OPTIONS.map(range => {
-                                    const isSelected = dateRangeType === range;
-                                    return (
-                                        <TouchableOpacity
-                                            key={range}
-                                            onPress={() => {
-                                                setDateRangeType(range);
-                                                setPage(1);
-                                                setDateDropdownOpen(false);
-                                            }}
-                                            style={[
-                                                styles.subDropdownItem,
-                                                isSelected && { backgroundColor: isDark ? 'rgba(5, 150, 105, 0.1)' : '#f0fdf4' }
-                                            ]}
-                                        >
-                                            <Text style={[styles.subDropdownText, { color: isSelected ? '#059669' : theme.textPrimary, fontWeight: isSelected ? '700' : '500' }]}>
-                                                {range}
-                                            </Text>
-                                            {isSelected && <Check size={14} color="#059669" />}
-                                        </TouchableOpacity>
-                                    );
-                                })}
-                            </ScrollView>
-                        </View>
-                    )}
-
-                    {/* SUB DROPDOWN 3: EXPORT BUTTON (EXCEL / CSV) */}
-                    {isExportDropdownOpen && (
-                        <View style={[styles.subDropdownCard, { backgroundColor: theme.secondaryBg, borderColor: theme.border }]}>
-                            <View style={styles.subDropdownHeader}>
-                                <Text style={[styles.subDropdownTitle, { color: theme.textPrimary }]}>Export Expenses</Text>
-                                <TouchableOpacity onPress={() => setExportDropdownOpen(false)}>
-                                    <X size={15} color={theme.textSecondary} />
-                                </TouchableOpacity>
-                            </View>
-
-                            <TouchableOpacity
-                                onPress={handleExportExcel}
-                                activeOpacity={0.8}
-                                style={[styles.exportOptionRow, { backgroundColor: isDark ? 'rgba(5, 150, 105, 0.12)' : '#f0fdf4', borderColor: isDark ? 'rgba(5, 150, 105, 0.3)' : '#bbf7d0' }]}
-                            >
-                                <View style={[styles.exportOptionIcon, { backgroundColor: '#059669' }]}>
-                                    <FileSpreadsheet size={15} color="#ffffff" />
-                                </View>
-                                <View style={{ flex: 1 }}>
-                                    <Text style={[styles.exportOptionTitle, { color: '#059669' }]}>Excel (.xlsx)</Text>
-                                    <Text style={[styles.exportOptionSub, { color: theme.textSecondary }]}>Formatted spreadsheet report</Text>
-                                </View>
-                            </TouchableOpacity>
-
-                            <TouchableOpacity
-                                onPress={handleExportCSV}
-                                activeOpacity={0.8}
-                                style={[styles.exportOptionRow, { backgroundColor: isDark ? 'rgba(255, 255, 255, 0.04)' : '#f8fafc', borderColor: theme.border }]}
-                            >
-                                <View style={[styles.exportOptionIcon, { backgroundColor: '#475569' }]}>
-                                    <FileText size={15} color="#ffffff" />
-                                </View>
-                                <View style={{ flex: 1 }}>
-                                    <Text style={[styles.exportOptionTitle, { color: theme.textPrimary }]}>CSV (.csv)</Text>
-                                    <Text style={[styles.exportOptionSub, { color: theme.textSecondary }]}>Standard comma-separated format</Text>
-                                </View>
-                            </TouchableOpacity>
-                        </View>
-                    )}
                 </View>
 
                 {/* 4. SPEND BY CATEGORY BREAKDOWN CARD */}
@@ -1038,6 +777,7 @@ export default function ExpensesScreen() {
 
                                         {/* Action Buttons */}
                                         <View style={styles.cardActionsRow}>
+                                            {canEdit('Expenses') && (
                                             <TouchableOpacity
                                                 onPress={(e) => { e.stopPropagation(); openEditForm(item); }}
                                                 style={[styles.actionBtn, { borderColor: theme.border, backgroundColor: theme.inputBg }]}
@@ -1045,7 +785,9 @@ export default function ExpensesScreen() {
                                                 <Edit size={12} color={theme.brand} />
                                                 <Text style={[styles.actionBtnText, { color: theme.brand }]}>Edit</Text>
                                             </TouchableOpacity>
+                                            )}
 
+                                            {canDelete('Expenses') && (
                                             <TouchableOpacity
                                                 onPress={(e) => { e.stopPropagation(); handleDeleteExpense(item.expenseId); }}
                                                 style={[styles.actionBtn, styles.deleteActionBtn]}
@@ -1053,6 +795,7 @@ export default function ExpensesScreen() {
                                                 <Trash2 size={12} color="#dc2626" />
                                                 <Text style={[styles.actionBtnText, { color: '#dc2626' }]}>Delete</Text>
                                             </TouchableOpacity>
+                                            )}
                                         </View>
                                     </View>
                                 </TouchableOpacity>
@@ -1239,14 +982,8 @@ export default function ExpensesScreen() {
                             />
 
                             {/* Date */}
-                            <Text style={[styles.formLabel, { color: theme.textPrimary, marginTop: 12 }]}>DATE (YYYY-MM-DD) *</Text>
-                            <TextInput
-                                style={[styles.formInput, { backgroundColor: theme.inputBg, borderColor: theme.border, color: theme.textPrimary }]}
-                                placeholder="YYYY-MM-DD"
-                                placeholderTextColor={theme.textMuted}
-                                value={formDate}
-                                onChangeText={setFormDate}
-                            />
+                            <Text style={[styles.formLabel, { color: theme.textPrimary, marginTop: 12 }]}>DATE *</Text>
+                            <DateField label="Expense date" value={formDate} onChange={setFormDate} style={[styles.formInput, { backgroundColor: theme.inputBg, borderColor: theme.border }]} />
                         </ScrollView>
 
                         {/* Modal Footer */}

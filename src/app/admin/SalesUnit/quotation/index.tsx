@@ -4,19 +4,16 @@ import {
   Text,
   ScrollView,
   TouchableOpacity,
-  TextInput,
   ActivityIndicator,
   RefreshControl,
   StyleSheet,
 } from 'react-native';
 import { useRouter } from 'expo-router';
 import {
-  Search,
   ChevronLeft,
   ChevronRight,
   FileText,
   Plus,
-  X,
   Building,
   User,
   IndianRupee,
@@ -27,6 +24,8 @@ import { getAdminTheme } from '../../../../theme/adminTheme';
 import { useQuotations } from '../../../../admin/hooks/useQuotations';
 import { useBottomNavSpacing } from '../../../../hooks/useBottomNavSpacing';
 import { downloadQuotationPdf } from '../../../../utils/pdfDownloadHelper';
+import { usePermissions } from '../../../../authorization/hooks/usePermission';
+import ScreenHeader from '../../../../admin/components/ScreenHeader';
 
 const STATUS_OPTIONS = ['All', 'Draft', 'Sent', 'Accepted', 'Rejected', 'Expired'];
 
@@ -51,6 +50,7 @@ function formatCurrency(amount: number | null | undefined): string {
 
 
 export default function QuotationsPage() {
+  const { canCreate } = usePermissions();
   const router = useRouter();
   const { isDark } = useTheme();
   const theme = getAdminTheme(isDark);
@@ -112,47 +112,22 @@ export default function QuotationsPage() {
 
   return (
     <View style={[styles.container, { backgroundColor: theme.primaryBg }]}>
-      {/* Top Header */}
-      <View style={[styles.header, { backgroundColor: theme.primaryBg, borderBottomColor: theme.border }]}>
-        <View style={{ flex: 1 }}>
-          <Text style={[styles.headerTitle, { color: theme.textPrimary }]}>Quotations</Text>
-        </View>
+      {/* Shared list header: back · title · + · search (tap → full-width search bar) */}
+      <ScreenHeader
+        title="Quotations"
+        subtitle={listResponse ? `${totalCount} ${totalCount === 1 ? 'quotation' : 'quotations'}` : undefined}
+        actions={canCreate('Quotations') ? [{ key: 'add', icon: Plus, label: 'New quotation', primary: true, onPress: () => router.push('/admin/SalesUnit/quotation/CreateQuotation') }] : []}
+        search={{
+          value: searchInput,
+          onChangeText: setSearchInput,
+          onSubmit: handleSearchSubmit,
+          onClear: () => { setSearchInput(''); setSearchQuery(''); setPage(1); },
+          placeholder: 'Search quotations, leads, or notes...',
+        }}
+      />
 
-      </View>
-
-      {/* Filters & Search */}
-      <View style={{ paddingHorizontal: 16, paddingTop: 16, gap: 12 }}>
-        <View style={{ flexDirection: 'row', gap: 10, alignItems: 'center' }}>
-          <View style={[styles.searchBox, { flex: 1, backgroundColor: theme.secondaryBg, borderColor: theme.border }]}>
-            <Search size={16} color={theme.textSecondary} />
-            <TextInput
-              style={[styles.searchInput, { color: theme.textPrimary }]}
-              placeholder="Search quotations, leads, or notes..."
-              placeholderTextColor={theme.textMuted}
-              value={searchInput}
-              onChangeText={setSearchInput}
-              onSubmitEditing={handleSearchSubmit}
-            />
-            {searchInput ? (
-              <TouchableOpacity
-                onPress={() => {
-                  setSearchInput('');
-                  setSearchQuery('');
-                }}
-              >
-                <X size={16} color={theme.textSecondary} />
-              </TouchableOpacity>
-            ) : null}
-          </View>
-          <TouchableOpacity
-            onPress={() => {
-              router.push('/admin/SalesUnit/quotation/CreateQuotation');
-            }}
-            style={[styles.createBtn, { backgroundColor: theme.brand }]}
-          >
-            <Plus size={20} color="#ffffff" />
-          </TouchableOpacity>
-        </View>
+      {/* Status filter */}
+      <View style={{ paddingHorizontal: 16, paddingTop: 4, gap: 12 }}>
 
         {/* Status Horizontal Pill Selector */}
         <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 8, paddingVertical: 4 }}>

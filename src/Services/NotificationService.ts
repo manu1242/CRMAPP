@@ -1,3 +1,4 @@
+import { AxiosRequestConfig } from 'axios';
 import { apiClient } from '../api/apiClient';
 import { API_ENDPOINTS } from '../api/endpoints';
 import { NotificationItem, TodayTaskItem } from '../authorization/models/Notification';
@@ -17,6 +18,26 @@ export interface UnreadCountResponse {
   totalCount: number;
   unreadCount: number;
   taskCount: number;
+}
+
+export interface ServerNotificationTarget {
+  status: string;
+  message?: string;
+  entityType?: string | null;
+  entityId?: number | null;
+  leadId?: number | null;
+  followUpId?: number | null;
+  link?: string | null;
+}
+
+export interface PushDiagnostics {
+  storageReady?: boolean;
+  thisDeviceRegistered?: boolean;
+  expoRegistered?: boolean;
+  nativeRegistered?: boolean;
+  lastRegisteredAtUtc?: string | null;
+  otherDeviceCount?: number;
+  firebaseConfigured?: boolean;
 }
 
 const NOTIFICATION_GET_ENDPOINTS = [
@@ -161,26 +182,18 @@ export const NotificationService = {
   },
 
   /**
-   * @param token        Expo push token (Expo Push API: /send, test, image notifications)
-   * @param deviceToken  Native FCM/APNs token — the backend's CRM event pushes go through Firebase to this token
+   * Registers this phone for the signed-in user.
+   * @param token        Expo push token (delivered through the Expo Push service)
+   * @param deviceToken  Android only: native FCM token (delivered through Firebase)
+   * No fallback to the older endpoint: it stores whatever it gets as a Firebase token, and an Expo token
+   * saved there can never be delivered.
    */
   saveDeviceToken: async (
     token: string,
-    platform?: string,
+    platform: string,
     deviceToken?: string | null
-  ): Promise<{ success: boolean; message?: string; data?: any }> => {
-    try {
-      return await apiClient.post<{ success: boolean; message?: string; data?: any }>(
-        API_ENDPOINTS.NOTIFICATION.API_SAVE_TOKEN,
-        { token, platform: platform || 'Android', deviceToken: deviceToken || undefined }
-      );
-    } catch {
-      return await apiClient.post<{ success: boolean; message?: string }>(
-        '/api/Notification/save-token',
-        { token, platform: platform || 'Android' }
-      );
-    }
-  },
+  ): Promise<{ success: boolean; message?: string; data?: any }> =>
+    apiClient.post(API_ENDPOINTS.NOTIFICATION.API_SAVE_TOKEN, { token, platform, deviceToken: deviceToken || undefined }),
 
   /** Marks the in-app notification behind a tapped push as read (by id, else by type + entity). */
   markReadFromPush: async (payload: {
@@ -192,33 +205,31 @@ export const NotificationService = {
     await apiClient.post(API_ENDPOINTS.NOTIFICATION.MARK_READ_BY_ENTITY, payload);
   },
 
-  unregisterDeviceToken: async (token: string): Promise<{ success: boolean; message?: string }> => {
-    try {
-      return await apiClient.post<{ success: boolean; message?: string }>(
-        API_ENDPOINTS.NOTIFICATION.API_UNREGISTER_TOKEN,
-        { token },
-        { timeout: 2500 }
-      );
-    } catch {
-      return await apiClient.post<{ success: boolean; message?: string }>(
-        '/api/Notification/unregister-token',
-        { token },
-        { timeout: 2500 }
-      );
-    }
+  /** Takes this phone off the push list of the user in `config` (sign-out uses the ended session's token). */
+  unregisterDeviceToken: async (
+    token: string | null,
+    deviceToken: string | null,
+    config?: AxiosRequestConfig
+  ): Promise<{ success: boolean; message?: string }> =>
+    apiClient.post(
+      API_ENDPOINTS.NOTIFICATION.API_UNREGISTER_TOKEN,
+      { token: token ?? '', deviceToken: deviceToken || undefined },
+      config
+    ),
+
+  /** Sends a test push to the signed-in user's own devices. */
+  sendTestNotification: async (): Promise<{ success: boolean; message?: string; data?: any }> =>
+    apiClient.post(API_ENDPOINTS.NOTIFICATION.API_TEST_NOTIFICATION, {}),
+
+  /** What a tapped notification should open, checked against what this user may see. */
+  resolveTarget: async (query: { notificationId?: number; followUpId?: number }): Promise<ServerNotificationTarget | null> => {
+    const res = await apiClient.get<any>(API_ENDPOINTS.NOTIFICATION.RESOLVE, query);
+    return res?.data ?? null;
   },
 
-  sendTestNotification: async (title?: string, body?: string): Promise<{ success: boolean }> => {
-    try {
-      return await apiClient.post<{ success: boolean }>(
-        API_ENDPOINTS.NOTIFICATION.API_TEST_NOTIFICATION,
-        { title, body }
-      );
-    } catch {
-      return await apiClient.post<{ success: boolean }>(
-        '/api/Notification/test-notification',
-        { title, body }
-      );
-    }
+  /** Does the server know this phone? The tokens are only compared; the answer never contains one. */
+  getPushDiagnostics: async (token: string | null, deviceToken: string | null): Promise<PushDiagnostics> => {
+    const res = await apiClient.post<any>(API_ENDPOINTS.NOTIFICATION.DIAGNOSTICS, { token, deviceToken });
+    return res?.data ?? {};
   },
 };

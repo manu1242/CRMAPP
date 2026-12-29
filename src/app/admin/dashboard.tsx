@@ -6,6 +6,7 @@ import {
   StyleSheet,
   ScrollView,
   Platform,
+  ActivityIndicator,
 } from 'react-native';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import {
@@ -19,6 +20,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useTheme } from '../../contexts/ThemeContext';
 import { getAdminTheme } from '../../theme/adminTheme';
 import { usePermissions } from '../../authorization/hooks/usePermission';
+import { usePermissionStore } from '../../authorization/store/permissionStore';
 import { usePartnerPlanEligibility } from '../../admin/hooks/usePartnerPlanEligibility';
 import AdminDashboardContent from '../../admin/components/AdminDashboardContent';
 import SalesDashboardContent from '../../admin/components/SalesDashboardContent';
@@ -50,7 +52,8 @@ export default function AdminDashboardScreen() {
   const adminTheme = getAdminTheme(isDark);
   const params = useLocalSearchParams<{ tab?: string }>();
   const resetHeader = useHeaderScrollStore((s) => s.resetHeader);
-  const { isAgent, isPartner, role } = usePermissions();
+  const { isAgent, isPartner, isAdmin, role, canSeeRoute } = usePermissions();
+  const myPermissions = usePermissionStore((s) => s.myPermissions);
   const { isEligible: hasPartnerPlanEligibility } = usePartnerPlanEligibility();
   const isPartnerRole = isPartner || role?.trim()?.toLowerCase() === 'partner';
   const isAgentRole = isAgent || ['agent', 'sales'].includes(role?.trim()?.toLowerCase() || '');
@@ -97,18 +100,24 @@ export default function AdminDashboardScreen() {
 
   // Filter dashboard tabs: Restricted roles do not see the 'Admin' financial overview tab
   // Lead Tracking: Partner (own leads, web parity) + Admin (all partners)
+  // Web parity: each tab also needs the web sidebar permission for its page (Home/Index, Home/SalesOverview,
+  // Home/TeamDashboard, PartnerTracking/Index, MilestoneTracking/Index) — set in the web's Role Management.
   const visibleTabs = useMemo(() => {
     return DASHBOARD_TABS.filter((tab) => {
       if (tab.id === 'admin' && isRestrictedRole) return false;
       if (tab.id === 'tracking' && !isPartnerRole && !isAdminRole) return false;
-      return true;
+      return myPermissions ? canSeeRoute(`/admin/dashboard?tab=${tab.id}`) : isAdmin;
     });
-  }, [isRestrictedRole, isPartnerRole, isAdminRole]);
+  }, [isRestrictedRole, isPartnerRole, isAdminRole, isAdmin, canSeeRoute, myPermissions]);
 
-  // Non-partners landing on ?tab=tracking fall back to Team
+  // A tab the role can't see (deep link, stored tab, or a permission removed on the web) → first allowed tab
   useEffect(() => {
-    if (activeTab === 'tracking' && !isPartnerRole && !isAdminRole) setActiveTab('team');
-  }, [activeTab, isPartnerRole, isAdminRole, setActiveTab]);
+    if (!isAdmin && !myPermissions) return; // wait for permissions
+    if (visibleTabs.length > 0 && !visibleTabs.some((t) => t.id === activeTab)) {
+      setActiveTab(visibleTabs[0].id as DashboardTab);
+    }
+  }, [activeTab, visibleTabs, isAdmin, myPermissions, setActiveTab]);
+  const isTabVisible = (id: string) => visibleTabs.some((t) => t.id === id);
 
   const palette = {
     screenBg: adminTheme.primaryBg,
@@ -127,7 +136,8 @@ export default function AdminDashboardScreen() {
 
   return (
     <View style={[styles.container, { backgroundColor: palette.screenBg }]}>
-      {/* ── Top Dashboard Switcher Bar (Web Parity: 4 Dashboards) ── */}
+      {/* ── Top Dashboard Switcher Bar — only when the role can open more than one dashboard ── */}
+      {visibleTabs.length > 1 && (
       <View
         style={[
           styles.switcherContainer,
@@ -189,14 +199,28 @@ export default function AdminDashboardScreen() {
           })}
         </ScrollView>
       </View>
+      )}
 
-      {/* ── Active Dashboard Content (Web Parity: Agents only access Sales/Team/Milestone) ── */}
+      {/* ── Active Dashboard Content — only tabs the role may see (web Role Management) ── */}
       <View style={{ flex: 1 }}>
-        {activeTab === 'admin' && !isAgentRole && <AdminDashboardContent />}
-        {activeTab === 'sales' && <SalesDashboardContent />}
-        {activeTab === 'team' && <TeamDashboardContent />}
-        {activeTab === 'tracking' && (isPartnerRole || isAdminRole) && <LeadTrackingDashboardContent />}
-        {activeTab === 'milestone' && <MilestoneDashboardContent />}
+        {activeTab === 'admin' && !isAgentRole && isTabVisible('admin') && <AdminDashboardContent />}
+        {activeTab === 'sales' && isTabVisible('sales') && <SalesDashboardContent />}
+        {activeTab === 'team' && isTabVisible('team') && <TeamDashboardContent />}
+        {activeTab === 'tracking' && (isPartnerRole || isAdminRole) && isTabVisible('tracking') && <LeadTrackingDashboardContent />}
+        {activeTab === 'milestone' && isTabVisible('milestone') && <MilestoneDashboardContent />}
+        {/* Permissions still loading (first launch / slow network) — show progress, never a blank screen */}
+        {!myPermissions && visibleTabs.length === 0 && (
+          <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center' }}>
+            <ActivityIndicator size="large" color={adminTheme.brand} />
+          </View>
+        )}
+        {!!myPermissions && visibleTabs.length === 0 && (
+          <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center', padding: 32 }}>
+            <Text style={{ color: adminTheme.textSecondary, textAlign: 'center' }}>
+              No dashboard is enabled for your role. Ask your administrator to grant access in Role Management.
+            </Text>
+          </View>
+        )}
       </View>
     </View>
   );

@@ -1,25 +1,29 @@
-import { useUnreadNotificationsCount } from '../hooks/useNotificationsQuery';
 import React, { useCallback, useMemo } from 'react';
 import { View, Text, TouchableOpacity, StyleSheet, Platform } from 'react-native';
 import { useRouter, usePathname, useSegments } from 'expo-router';
-import { LayoutDashboard, CalendarCheck, Settings, User } from 'lucide-react-native';
+import { LayoutDashboard, CalendarCheck, Target, Settings, LayoutGrid } from 'lucide-react-native';
 import { useTheme } from '../../contexts/ThemeContext';
 import { getAdminTheme } from '../../theme/adminTheme';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useUpdateStore } from '../../hooks/useUpdateStore';
 import { useAuthStore } from '../../auth/store/authStore';
 import { usePermissions } from '../../authorization/hooks/usePermission';
+import { usePermissionStore } from '../../authorization/store/permissionStore';
 import { usePartnerPlanEligibility } from '../hooks/usePartnerPlanEligibility';
 import { triggerHaptic } from '../../utils/haptics';
 import { useHeaderScrollStore } from '../store/useHeaderScrollStore';
-import { resetNavigationLock } from '../../navigation/safeNavigation';
+import { goHome } from '../../navigation/safeNavigation';
 import { useResponsive } from '../../hooks/useResponsive';
 
 interface BottomNavProps {
-  active: 'dashboard' | 'attendance' | 'settings' | 'profile' | 'none';
+  active: 'dashboard' | 'attendance' | 'leads' | 'settings' | 'profile' | 'none';
+  /** Opens the "More" bottom sheet (same sheet as the header menu icon). */
+  onMorePress?: () => void;
+  /** Highlights the More button while the sheet is open. */
+  isMenuOpen?: boolean;
 }
 
-const BottomNav = React.memo(({ active }: BottomNavProps) => {
+const BottomNav = React.memo(({ active, onMorePress, isMenuOpen = false }: BottomNavProps) => {
   const router = useRouter();
   const pathname = usePathname();
   const segments = useSegments();
@@ -28,18 +32,15 @@ const BottomNav = React.memo(({ active }: BottomNavProps) => {
   const insets = useSafeAreaInsets();
   const { isSmallPhone, isTablet } = useResponsive();
   const isUpdateAvailable = useUpdateStore((state) => state.isUpdateAvailable);
-  // Was: downloading the FULL notification list + tasks on every tab change just for a dot.
-  // Now: one cached unread-count query shared with the Header.
-  const unreadCount = useUnreadNotificationsCount();
 
   const user = useAuthStore((state) => state.user);
   const role = user?.role?.trim()?.toLowerCase() || '';
-  const { isPartner, isAgent, isAdmin } = usePermissions();
+  const { isPartner, isAgent, isAdmin, canSeeRoute } = usePermissions();
+  const myPermissions = usePermissionStore((s) => s.myPermissions);
   const { isEligible: hasPartnerPlanEligibility } = usePartnerPlanEligibility();
   const isPartnerEligible = (role === 'partner' || isPartner) && hasPartnerPlanEligibility;
 
   // Users moved out of the bottom bar (it lives under Menu → User Management); Attendance takes its place
-  const isAgentUser = isAgent || role === 'agent' || role === 'sales';
   const canViewSettings = isAdmin;
 
   const navigateToDashboard = useCallback(() => {
@@ -54,45 +55,51 @@ const BottomNav = React.memo(({ active }: BottomNavProps) => {
         segments[0] === 'admin' &&
         (segments[1]?.toLowerCase() === 'dashboard' || segments[1]?.toLowerCase() === 'partnerdashboard'));
 
-    if (active === 'dashboard') {
-      if (isActualDashboard) {
-        // Already on root dashboard screen - do not pop out of app
-        return;
-      }
+    // Already on the home dashboard — nothing to do (and never pop out of the app)
+    if (isActualDashboard) return;
 
-      // Any subscreen opened where bottom nav is active on Home:
-      // Redirect to the previous screen when user clicks Home
-      resetNavigationLock();
-      if (router.canGoBack()) {
-        router.back();
-      } else {
-        if (isPartnerEligible) {
-          router.navigate('/admin/PartnerDashboard' as any);
-        } else if (role === 'agent' || role === 'sales' || isAgent || role === 'partner' || isPartner) {
-          router.navigate({ pathname: '/admin/dashboard', params: { tab: 'sales' } } as any);
-        } else {
-          router.navigate('/admin/dashboard' as any);
-        }
-      }
-      return;
-    }
-
-    // Navigating to dashboard from another bottom nav tab (users, settings, profile)
+    // From any screen, however deep the stack: go straight to the home dashboard and clear the
+    // screens above it (previously Home walked back one screen at a time).
     if (isPartnerEligible) {
-      router.navigate('/admin/PartnerDashboard' as any);
+      goHome('/admin/PartnerDashboard');
     } else if (role === 'agent' || role === 'sales' || isAgent || role === 'partner' || isPartner) {
-      router.navigate({ pathname: '/admin/dashboard', params: { tab: 'sales' } } as any);
+      goHome({ pathname: '/admin/dashboard', params: { tab: 'sales' } });
     } else {
-      router.navigate('/admin/dashboard' as any);
+      goHome('/admin/dashboard');
     }
-  }, [router, role, isPartner, isPartnerEligible, isAgent, active, pathname, segments]);
+  }, [role, isPartner, isPartnerEligible, isAgent, pathname, segments]);
+
+  // Web parity: "My Attendance" (Attendance/Calendar, never for Admin) else "Agent Attendance"
+  // (Attendance/AgentList), per the role's web permissions; no tab when the role has neither.
+  const attendanceRoute = useMemo(() => {
+    if (!myPermissions) return role === 'admin' ? '/admin/attendance/AgentAttendance' : null;
+    if (myPermissions.isAdmin && !myPermissions.menuAccess) return '/admin/attendance/AgentAttendance';
+    if (!myPermissions.isAdmin && canSeeRoute('/admin/attendance/AgentCalender')) return '/admin/attendance/AgentCalender';
+    if (canSeeRoute('/admin/attendance/AgentAttendance')) return '/admin/attendance/AgentAttendance';
+    return null;
+    // myPermissions: re-evaluate when permissions sync from the web
+  }, [role, isAdmin, canSeeRoute, myPermissions]);
 
   const navigateToAttendance = useCallback(() => {
     triggerHaptic('selection');
-    if (active === 'attendance') return;
-    // Web parity: Agents/Sales see "My Attendance"; Admin/Partner see Agent Attendance
-    router.navigate((isAgentUser ? '/admin/attendance/AgentCalender' : '/admin/attendance/AgentAttendance') as any);
-  }, [router, active, isAgentUser]);
+    if (active === 'attendance' || !attendanceRoute) return;
+    router.navigate(attendanceRoute as any);
+  }, [router, active, attendanceRoute]);
+
+  // Leads tab opens the leads list directly (web Leads/Index), only for roles that can see it.
+  const canViewLeads = useMemo(
+    () => (myPermissions ? canSeeRoute('/admin/leads') : role === 'admin'),
+    // myPermissions: re-evaluate when permissions sync from the web
+    [role, canSeeRoute, myPermissions]
+  );
+
+  const navigateToLeads = useCallback(() => {
+    triggerHaptic('selection');
+    if (!canViewLeads) return;
+    const onLeadsList = (pathname || '').replace(/\/+$/, '').toLowerCase() === '/admin/leads';
+    if (onLeadsList) return;
+    router.navigate('/admin/leads' as any);
+  }, [router, canViewLeads, pathname]);
 
   const navigateToSettings = useCallback(() => {
     if (!canViewSettings) return;
@@ -101,11 +108,10 @@ const BottomNav = React.memo(({ active }: BottomNavProps) => {
     router.navigate('/admin/settings' as any);
   }, [router, active, canViewSettings]);
 
-  const navigateToProfile = useCallback(() => {
+  const openMoreSheet = useCallback(() => {
     triggerHaptic('selection');
-    if (active === 'profile') return;
-    router.navigate('/profile' as any);
-  }, [router, active]);
+    onMorePress?.();
+  }, [onMorePress]);
 
   // Color tokens matching the capsule dock style with Green active state in both Light & Dark modes
   const GREEN = '#10b981';
@@ -128,8 +134,9 @@ const BottomNav = React.memo(({ active }: BottomNavProps) => {
 
   const isHomeActive = active === 'dashboard';
   const isAttendanceActive = active === 'attendance';
+  const isLeadsActive = active === 'leads';
   const isSettingsActive = active === 'settings';
-  const isProfileActive = active === 'profile';
+  const isMoreActive = isMenuOpen;
 
   return (
     <View
@@ -186,6 +193,7 @@ const BottomNav = React.memo(({ active }: BottomNavProps) => {
         </TouchableOpacity>
 
         {/* Attendance Tab */}
+        {!!attendanceRoute && (
         <TouchableOpacity
           onPress={navigateToAttendance}
           activeOpacity={0.75}
@@ -213,6 +221,40 @@ const BottomNav = React.memo(({ active }: BottomNavProps) => {
             Attendance
           </Text>
         </TouchableOpacity>
+        )}
+
+        {/* Leads Tab — straight to the leads list */}
+        {canViewLeads && (
+          <TouchableOpacity
+            onPress={navigateToLeads}
+            activeOpacity={0.75}
+            style={[
+              styles.tabItem,
+              isSmallPhone && { height: 46, borderRadius: 23 },
+              isLeadsActive && [styles.activeTabCapsule, { backgroundColor: activeCapsuleBg }],
+            ]}
+            accessibilityRole="button"
+            accessibilityLabel="Leads"
+          >
+            <Target
+              size={isSmallPhone ? 16 : 18}
+              color={isLeadsActive ? activeIconColor : inactiveIconColor}
+              strokeWidth={isLeadsActive ? 2.3 : 1.9}
+            />
+            <Text
+              style={[
+                styles.tabLabel,
+                isSmallPhone && { fontSize: 9 },
+                {
+                  color: isLeadsActive ? activeTextColor : inactiveTextColor,
+                  fontWeight: isLeadsActive ? '700' : '500',
+                },
+              ]}
+            >
+              Leads
+            </Text>
+          </TouchableOpacity>
+        )}
 
         {/* Setting Tab (Purely for Admin) */}
         {canViewSettings && (
@@ -249,46 +291,45 @@ const BottomNav = React.memo(({ active }: BottomNavProps) => {
         )}
       </View>
 
-      {/* ── 2. Separate Right Floating Profile Button (in place of + symbol) ── */}
-      <TouchableOpacity
-        onPress={navigateToProfile}
-        activeOpacity={0.8}
-        style={[
-          styles.profileButton,
-          isSmallPhone && { width: 56, height: 56, borderRadius: 28 },
-          {
-            backgroundColor: isProfileActive
-              ? (isDark ? 'rgba(16, 185, 129, 0.22)' : 'rgba(16, 185, 129, 0.16)')
-              : dockBg,
-            borderColor: isProfileActive
-              ? GREEN
-              : dockBorder,
-          },
-        ]}
-      >
-        <View style={styles.iconContainer}>
-          <User
-            size={isSmallPhone ? 18 : 20}
-            color={isProfileActive ? GREEN : inactiveIconColor}
-            strokeWidth={isProfileActive ? 2.4 : 2}
-          />
-          {unreadCount > 0 && <View style={styles.notificationDot} />}
-        </View>
-        <Text
+      {/* ── 2. Separate Right Floating "More" Button — opens the More bottom sheet ── */}
+      {!!onMorePress && (
+        <TouchableOpacity
+          onPress={openMoreSheet}
+          activeOpacity={0.8}
+          accessibilityRole="button"
+          accessibilityLabel="More menu"
           style={[
-            styles.profileLabel,
-            isSmallPhone && { fontSize: 9 },
+            styles.profileButton,
+            isSmallPhone && { width: 56, height: 56, borderRadius: 28 },
             {
-              color: isProfileActive
-                ? GREEN
-                : inactiveTextColor,
-              fontWeight: isProfileActive ? '700' : '500',
+              backgroundColor: isMoreActive
+                ? (isDark ? 'rgba(16, 185, 129, 0.22)' : 'rgba(16, 185, 129, 0.16)')
+                : dockBg,
+              borderColor: isMoreActive ? GREEN : dockBorder,
             },
           ]}
         >
-          Profile
-        </Text>
-      </TouchableOpacity>
+          <View style={styles.iconContainer}>
+            <LayoutGrid
+              size={isSmallPhone ? 18 : 20}
+              color={isMoreActive ? GREEN : inactiveIconColor}
+              strokeWidth={isMoreActive ? 2.4 : 2}
+            />
+          </View>
+          <Text
+            style={[
+              styles.profileLabel,
+              isSmallPhone && { fontSize: 9 },
+              {
+                color: isMoreActive ? GREEN : inactiveTextColor,
+                fontWeight: isMoreActive ? '700' : '500',
+              },
+            ]}
+          >
+            More
+          </Text>
+        </TouchableOpacity>
+      )}
     </View>
   );
 });

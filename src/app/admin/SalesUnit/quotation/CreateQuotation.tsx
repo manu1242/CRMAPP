@@ -48,6 +48,7 @@ import { useLeadsQuery } from '../../../../admin/hooks/useLeadsQuery';
 import { PropertyService } from '../../../../admin/services/PropertyService';
 import { LeadItem } from '../../../../admin/models/LeadTypes';
 import { PropertyItem } from '../../../../admin/models/PropertyTypes';
+import { savedToast } from '../../../../utils/emailOutcome';
 
 const ITEM_TYPES = ['Base', 'Parking', 'Amenities', 'Club Membership', 'Custom'];
 
@@ -184,7 +185,8 @@ function InlineDropdown<T>({
 
 export default function CreateQuotation() {
     const router = useRouter();
-    const { editId } = useLocalSearchParams<{ editId?: string }>();
+    // leadId / leadName: opened from a lead (web /quotations/create?leadId=…) → that lead is pre-selected
+    const { editId, leadId, leadName } = useLocalSearchParams<{ editId?: string; leadId?: string; leadName?: string }>();
     const { isDark } = useTheme();
     const theme = getAdminTheme(isDark);
 
@@ -196,7 +198,9 @@ export default function CreateQuotation() {
     const selectedQuotation = detailResponse?.data;
 
     // Form input state
-    const [selectedLead, setSelectedLead] = useState<LeadItem | null>(null);
+    const [selectedLead, setSelectedLead] = useState<LeadItem | null>(() =>
+        !editId && Number(leadId) > 0 ? ({ leadId: Number(leadId), fullName: leadName || `Lead #${leadId}` } as any) : null
+    );
     const [selectedProperty, setSelectedProperty] = useState<PropertyItem | null>(null);
     const [selectedFloor, setSelectedFloor] = useState<PropertyFloor | null>(null);
     const [selectedFlat, setSelectedFlat] = useState<PropertyFlat | null>(null);
@@ -371,8 +375,8 @@ export default function CreateQuotation() {
 
         if (formMode === 'create') {
             createQuotationMutation.mutate(payload, {
-                onSuccess: () => {
-                    Toast.show({ type: 'success', text1: 'Success', text2: 'Quotation created successfully!' });
+                onSuccess: (res: any) => {
+                    Toast.show(savedToast(res, 'Quotation created'));
                     router.replace('/admin/SalesUnit/quotation');
                 },
                 onError: (err: any) => {

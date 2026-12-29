@@ -22,6 +22,8 @@ export const API_ENDPOINTS = {
   },
   AUTHORIZATION: {
     MY_PERMISSIONS: '/api/v1/profile/permissions',
+    /** Tiny fingerprint of the user's web Role Management permissions (polled for instant updates) */
+    MY_PERMISSIONS_VERSION: '/api/v1/profile/permissions/version',
     ROLES: '/api/v1/rolemanagement',
     ROLE_PERMISSIONS: '/api/v1/rolemanagement/Permissions',
     SAVE_PERMISSIONS: '/api/v1/rolemanagement/Permissions',
@@ -63,6 +65,8 @@ export const API_ENDPOINTS = {
     API_UNREGISTER_TOKEN: '/api/v1/notifications/unregister-token',
     API_TEST_NOTIFICATION: '/api/v1/notifications/test-notification',
     MARK_READ_BY_ENTITY: '/api/v1/notifications/mark-read-by-entity',
+    RESOLVE: '/api/v1/mobile-notifications/resolve',
+    DIAGNOSTICS: '/api/v1/mobile-notifications/diagnostics',
   },
   TENANTS: {
     BASE: '/api/v1/superadmin/tenants',
@@ -102,14 +106,37 @@ export const API_ENDPOINTS = {
     GET: '/api/v1/superadmin/payment-config',
     SAVE: '/api/v1/superadmin/payment-config',
   },
+  // Web Leads / Unassigned Leads page actions (CRMWeb Controllers/Api/LeadActionsApiController)
+  LEAD_ACTIONS: {
+    META: '/api/v1/lead-actions/meta',
+    RECORD_CALL: (leadId: number | string) => `/api/v1/lead-actions/${leadId}/record-call`,
+    CALL_OUTCOME: (leadId: number | string) => `/api/v1/lead-actions/${leadId}/call-outcome`,
+    REGISTRATION: (leadId: number | string) => `/api/v1/lead-actions/${leadId}/registration`,
+    CREATE_STAGE: '/api/v1/lead-actions/stages',
+    BULK_DELETE: '/api/v1/lead-actions/bulk-delete',
+    BULK_UPLOAD: '/api/v1/lead-actions/bulk-upload',
+    READY_TO_BOOK: (leadId: number | string) => `/api/v1/lead-actions/${leadId}/ready-to-book`,
+    HANDOVER_AGENTS: '/api/v1/lead-actions/handover-agents',
+    ASSIGN_AGENT: (leadId: number | string) => `/api/v1/lead-actions/${leadId}/assign-agent`,
+    AUTO_ASSIGN: (mode: 'location' | 'performance') => `/api/v1/lead-actions/auto-assign/${mode}`,
+    SYNC_INTEGRATIONS: '/api/v1/integrations/sync-all',
+    // Web lead-inactivity guard (070d3a0)
+    INACTIVITY_PENDING: '/api/v1/lead-actions/inactivity-reasons/pending',
+    INACTIVITY_SUBMIT: '/api/v1/lead-actions/inactivity-reasons/submit',
+    // Web "no-notification stages" (Admin)
+    NOTIFICATION_STAGES: '/api/v1/lead-actions/notification-stages',
+  },
   LEADS: {
     BASE: '/api/v1/leads',
     SAVE: '/api/v1/leads',
     ADD_LEAD: (id?: number | string) => '/api/v1/leads',
     ADD_OPTIONS: (id?: number | string) => `/api/v1/leads/form-options`,
     FORM_OPTIONS: '/api/v1/leads/form-options',
+    /** Web Leads/Index dropdown data (stages, sources, projects, team members with today's leave status) */
+    INDEX_OPTIONS: '/api/v1/leads/index-options',
     BY_ID: (id: number | string) => `/api/v1/leads/${id}`,
     DETAILS: (id: number | string) => `/api/v1/leads/${id}/details`,
+    EXPORT: '/api/v1/leads/export',
 
     // Assignment
     ASSIGN: (id: number | string) => `/api/v1/leads/${id}/assign`,
@@ -247,7 +274,7 @@ export const API_ENDPOINTS = {
     BY_ID: (id: number | string) => `/api/v1/agents/${id}`,
     GET_AGENT: (agentId: number | string) => `/api/v1/agents/${agentId}`,
     DETAILS: (id: number | string) => `/api/v1/agents/${id}`,
-    CHECK_EMAIL: (email: string) => `/Agent/CheckEmailExists?email=${encodeURIComponent(email)}`,
+    EMAIL_EXISTS: '/api/v1/agents/email-exists',
     ONBOARD: '/api/v1/agents/onboard',
     UPDATE: '/api/v1/agents',
     UPDATE_AGENT: (id?: number | string) => (id ? `/api/v1/agents/${id}` : '/api/v1/agents'),
@@ -275,6 +302,14 @@ export const API_ENDPOINTS = {
     REQUEST_CORRECTION: '/api/v1/attendance/request-correction',
     APPROVE_CORRECTION: '/api/v1/attendance/approve-correction',
     REJECT_CORRECTION: '/api/v1/attendance/reject-correction',
+    LEAVE_REQUESTS: '/api/v1/attendance/leave-requests',
+    REQUEST_LEAVE: '/api/v1/attendance/request-leave',
+    APPROVE_LEAVE: '/api/v1/attendance/approve-leave',
+    REJECT_LEAVE: '/api/v1/attendance/reject-leave',
+    CANCEL_LEAVE: '/api/v1/attendance/cancel-leave',
+    // Web Attendance/ActivityMonitor (Attendance Management)
+    ACTIVITY_MONITOR: '/api/v1/attendance/activity-monitor',
+    ACTIVITY_MONITOR_EXPORT: '/api/v1/attendance/activity-monitor/export',
   },
   PAYOUTS: {
     AGENT: {
@@ -318,6 +353,14 @@ export const API_ENDPOINTS = {
     DELETE_ACCOUNT: '/api/v1/profile/delete-account',
     ACCOUNT_DETAILS: '/api/v1/profile/account-details',
     REQUEST_ACCOUNT_DETAILS: '/api/v1/profile/request-account-details',
+    UI_PREFERENCES: '/api/v1/profile/ui-preferences',
+  },
+  // Tenant announcements shown in the app, and their SuperAdmin management (web TenantAdvertisements)
+  ADVERTISEMENTS: {
+    ELIGIBLE: '/api/v1/advertisements/eligible',
+    MANAGE: '/api/v1/superadmin/advertisements',
+    MANAGE_BY_ID: (id: number | string) => `/api/v1/superadmin/advertisements/${id}`,
+    SET_ENABLED: (id: number | string) => `/api/v1/superadmin/advertisements/${id}/enabled`,
   },
   SYSTEM_SETTINGS_API: {
     GET: '/api/v1/systemsettings',
@@ -393,8 +436,11 @@ export const API_ENDPOINTS = {
     RECENT_ACTIVITIES: '/api/v1/dashboard/recent-activities',
     FOLLOW_UPS: '/api/v1/dashboard/follow-ups',
     ADMIN_ANALYTICS: '/api/v1/dashboard/admin',
+    ADMIN_OVERVIEW: '/api/v1/dashboard/admin-overview',
     SALES_OVERVIEW: '/api/v1/dashboard/sales-overview',
     TEAM_DASHBOARD: '/api/v1/dashboard/team-dashboard',
+    TEAM_DASHBOARD_PERIOD: '/api/v1/dashboard/team-dashboard/period',
+    FINANCIAL_RECORDS: '/api/v1/dashboard/financial-records',
     MILESTONE_TRACKING: '/api/v1/dashboard/milestone-tracking',
     PARTNER_LEAD_TRACKING: '/api/v1/partner-tracking',
     PARTNER_LEAD_TRACKING_DETAILS: (leadId: number | string) => `/api/v1/partner-tracking/leads/${leadId}`,
@@ -408,5 +454,39 @@ export const API_ENDPOINTS = {
     TEST_SYNC: (platform: string) => `/api/v1/integrations/${platform}/test-sync`,
     SYNC_ALL: '/api/v1/integrations/sync-all',
     CLEAR_TEST_LEADS: '/api/v1/integrations/clear-test-leads',
+  },
+  // Mobile parity for the web "System Settings" page (CRM_Mahi SettingsController) — Controllers/Api/Settings
+  COMPANY_SETTINGS: {
+    BASE: '/api/v1/company-settings',
+    LOGO: (kind: 'company' | 'collapsed') => `/api/v1/company-settings/logos/${kind}`,
+  },
+  // Mobile parity for the web sidebar "Reports" (CRM_Mahi ReportsController) — Controllers/Api/Reports/*
+  LEAD_PHONES: {
+    META: '/api/v1/lead-phones/meta',
+    SAVE: (leadId: number | string) => `/api/v1/lead-phones/${leadId}`,
+  },
+  EMPLOYEES: {
+    DETAILS: (userId: number | string) => `/api/v1/employees/${userId}`,
+    DOCUMENTS: (userId: number | string) => `/api/v1/employees/${userId}/documents`,
+  },
+  SEARCH: {
+    GLOBAL: '/api/v1/search',
+    RECENT: '/api/v1/search/recent',
+  },
+  REPORTS: {
+    MENU: '/api/v1/reports/menu',
+    REPORT: (key: string) => `/api/v1/reports/${key}`,
+    EXPORT: (key: string) => `/api/v1/reports/${key}/export`,
+    AGENT_DETAILS: (agentId: number | string) => `/api/v1/reports/agent-performance/agents/${agentId}`,
+    AGENT_TARGETS: '/api/v1/reports/agent-performance/targets',
+    ANALYTICS: '/api/v1/reports/analytics',
+    ANALYTICS_TARGETS: '/api/v1/reports/analytics/targets',
+    LEAD_TIMELINE: (leadId: number | string) => `/api/v1/reports/lead-activity/${leadId}`,
+    LEAD_TIMELINE_EXPORT: (leadId: number | string) => `/api/v1/reports/lead-activity/${leadId}/export`,
+    CUSTOM: '/api/v1/reports/custom',
+    LEAD_OFFICE_HOURS: '/api/v1/reports/lead-office-hours',
+    CUSTOM_RUN: '/api/v1/reports/custom/run',
+    CUSTOM_SAVE: '/api/v1/reports/custom/saved',
+    CUSTOM_DELETE: (reportId: number | string) => `/api/v1/reports/custom/saved/${reportId}`,
   },
 };

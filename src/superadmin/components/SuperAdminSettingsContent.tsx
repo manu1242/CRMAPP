@@ -11,6 +11,7 @@ import {
 } from 'react-native';
 import Toast from 'react-native-toast-message';
 import * as ImagePicker from 'expo-image-picker';
+import { photoLibraryAccess } from '../../utils/photoLibraryAccess';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons, FontAwesome } from '@expo/vector-icons';
 import { useRouter } from 'expo-router';
@@ -100,7 +101,7 @@ export default function SuperAdminSettingsContent() {
 
     const pickLogo = useCallback(async () => {
         const permission =
-            await ImagePicker.requestMediaLibraryPermissionsAsync();
+            await photoLibraryAccess();
 
         if (!permission.granted) {
             Toast.show({

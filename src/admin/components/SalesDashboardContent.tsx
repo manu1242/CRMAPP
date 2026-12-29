@@ -1,4 +1,4 @@
-import React, { useMemo } from 'react';
+import React, { useMemo, useState } from 'react';
 import {
   View,
   Text,
@@ -46,6 +46,53 @@ import { useSalesOverviewQuery } from '../hooks/useDashboardQuery';
 import { useBottomNavSpacing } from '../../hooks/useBottomNavSpacing';
 import { useDashboardScrollHandler } from '../store/useHeaderScrollStore';
 import { useResponsive } from '../../hooks/useResponsive';
+import { isoDate } from '../../utils/dateRangePresets';
+
+// Web SalesOverview.cshtml "Date range" (common presets)
+type SalesRange =
+  | 'all-time' | 'today' | 'yesterday' | 'this-week' | 'last-7-days' | 'this-month'
+  | 'last-month' | 'this-quarter' | 'this-year' | 'last-year';
+const SALES_RANGES: { value: SalesRange; label: string }[] = [
+  { value: 'all-time', label: 'All time' },
+  { value: 'today', label: 'Today' },
+  { value: 'yesterday', label: 'Yesterday' },
+  { value: 'this-week', label: 'This week' },
+  { value: 'last-7-days', label: 'Last 7 days' },
+  { value: 'this-month', label: 'This month' },
+  { value: 'last-month', label: 'Last month' },
+  { value: 'this-quarter', label: 'This quarter' },
+  { value: 'this-year', label: 'This year' },
+  { value: 'last-year', label: 'Last year' },
+];
+function salesRangeDates(r: SalesRange): { startDate?: string; endDate?: string } {
+  const now = new Date();
+  const t = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+  const d = (y: number, m: number, day: number) => isoDate(new Date(y, m, day));
+  switch (r) {
+    case 'today':
+      return { startDate: isoDate(t), endDate: isoDate(t) };
+    case 'yesterday':
+      return { startDate: d(t.getFullYear(), t.getMonth(), t.getDate() - 1), endDate: d(t.getFullYear(), t.getMonth(), t.getDate() - 1) };
+    case 'this-week':
+      return { startDate: d(t.getFullYear(), t.getMonth(), t.getDate() - ((t.getDay() + 6) % 7)), endDate: isoDate(t) };
+    case 'last-7-days':
+      return { startDate: d(t.getFullYear(), t.getMonth(), t.getDate() - 6), endDate: isoDate(t) };
+    case 'this-month':
+      return { startDate: d(t.getFullYear(), t.getMonth(), 1), endDate: d(t.getFullYear(), t.getMonth() + 1, 0) };
+    case 'last-month':
+      return { startDate: d(t.getFullYear(), t.getMonth() - 1, 1), endDate: d(t.getFullYear(), t.getMonth(), 0) };
+    case 'this-quarter': {
+      const q = Math.floor(t.getMonth() / 3) * 3;
+      return { startDate: d(t.getFullYear(), q, 1), endDate: d(t.getFullYear(), q + 3, 0) };
+    }
+    case 'this-year':
+      return { startDate: d(t.getFullYear(), 0, 1), endDate: d(t.getFullYear(), 11, 31) };
+    case 'last-year':
+      return { startDate: d(t.getFullYear() - 1, 0, 1), endDate: d(t.getFullYear() - 1, 11, 31) };
+    default:
+      return {};
+  }
+}
 
 function formatCurrency(val: number | string | undefined | null): string {
   const num = typeof val === 'string' ? parseFloat(val) : (val ?? 0);
@@ -78,7 +125,9 @@ export default function SalesDashboardContent() {
   const { bottomSpacing } = useBottomNavSpacing();
   const handleScroll = useDashboardScrollHandler();
 
-  const { data, isLoading, isRefetching, refetch } = useSalesOverviewQuery();
+  const [salesRange, setSalesRange] = useState<SalesRange>('all-time');
+  const rangeDates = useMemo(() => salesRangeDates(salesRange), [salesRange]);
+  const { data, isLoading, isRefetching, refetch } = useSalesOverviewQuery(rangeDates);
 
   const bgColor = adminTheme.primaryBg;
   const cardBg = adminTheme.cardBg;
@@ -214,6 +263,33 @@ export default function SalesDashboardContent() {
           </View>
         </View>
       </ExpoLinearGradient>
+
+      {/* ── Date range (web Sales Overview filter) ── */}
+      <ScrollView
+        horizontal
+        showsHorizontalScrollIndicator={false}
+        contentContainerStyle={{ gap: 6, paddingVertical: 2 }}
+        style={{ marginBottom: 16 }}
+      >
+        {SALES_RANGES.map((r) => {
+          const active = r.value === salesRange;
+          return (
+            <TouchableOpacity
+              key={r.value}
+              onPress={() => setSalesRange(r.value)}
+              style={{
+                paddingHorizontal: 11, paddingVertical: 6, borderRadius: 16, borderWidth: 1,
+                borderColor: active ? textColor : cardBorder,
+                backgroundColor: active ? adminTheme.inputBg : 'transparent',
+              }}
+            >
+              <Text style={{ fontSize: 11.5, color: active ? textColor : subTextColor, fontWeight: active ? '700' : '500' }}>
+                {r.label}
+              </Text>
+            </TouchableOpacity>
+          );
+        })}
+      </ScrollView>
 
       {/* ── 2. Bento Grid Sales Metrics ── */}
       <View style={{ marginBottom: 24 }}>
@@ -558,7 +634,7 @@ export default function SalesDashboardContent() {
                       </Text>
                     </View>
                     <Text style={[styles.itemDate, { color: subTextColor }]}>
-                      {formatDate(b.createdOn)}
+                      {formatDate(b.bookingDate || b.createdOn)}
                     </Text>
                   </View>
                 </View>

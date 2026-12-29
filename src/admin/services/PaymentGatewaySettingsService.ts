@@ -1,15 +1,17 @@
 import { apiClient } from '../../api/apiClient';
 import { API_ENDPOINTS } from '../../api/endpoints';
 
+/** Web parity: the API never returns saved secrets — only whether they are configured. */
 export interface PaymentGatewaySettings {
-  id?: number;
-  gatewayName?: string;
+  gatewayName: string;
   keyId: string;
-  keySecret: string;
-  webhookSecret: string;
   isActive: boolean;
-  createdOn?: string;
+  isConfigured: boolean;
+  hasSecret: boolean;
+  hasWebhookSecret: boolean;
   updatedOn?: string | null;
+  /** Financial/PaymentGateways Edit permission */
+  canEdit: boolean;
 }
 
 export interface GetGatewaySettingsResponse {
@@ -20,8 +22,9 @@ export interface GetGatewaySettingsResponse {
 
 export interface SaveGatewaySettingsPayload {
   keyId: string;
-  keySecret: string;
-  webhookSecret: string;
+  /** Blank keeps the saved secret */
+  keySecret?: string;
+  webhookSecret?: string;
   isActive: boolean;
 }
 

@@ -1,3 +1,4 @@
+import { AxiosRequestConfig } from 'axios';
 import { apiClient } from '../../api/apiClient';
 import { API_ENDPOINTS } from '../../api/endpoints';
 import { LoginRequest } from '../models/LoginRequest';
@@ -19,11 +20,13 @@ export const authApi = {
       rememberMe: credentials.rememberMe ?? false,
     };
 
-    if (__DEV__) console.log(`\n=== [AUTH API REQUEST] ===\nURL: ${fullUrl}\nPayload:`, JSON.stringify(payload, null, 2));
+    // Never log the password, even in development.
+    if (__DEV__) console.log(`\n=== [AUTH API REQUEST] ===\nURL: ${fullUrl}\nUser: ${payload.username}`);
 
     try {
       const response = await apiClient.post<LoginResponse>(ENDPOINT, payload);
-      if (__DEV__) console.log(`\n=== [AUTH API SUCCESS] ===\nResponse:`, JSON.stringify(response, null, 2));
+      // The response carries access/refresh tokens — log only that it succeeded.
+      if (__DEV__) console.log('\n=== [AUTH API SUCCESS] ===');
       return response;
     } catch (error: any) {
       console.error(`\n=== [AUTH API ERROR] ===\nURL: ${fullUrl}\nError:`, {
@@ -53,7 +56,7 @@ export const authApi = {
 
     try {
       const response = await apiClient.post<LoginResponse>(endpoint, payload);
-      if (__DEV__) console.log(`\n=== [AUTH API WORKSPACE SUCCESS] ===\nResponse:`, JSON.stringify(response, null, 2));
+      if (__DEV__) console.log(`\n=== [AUTH API WORKSPACE SUCCESS] ===\nTenantId: ${tenantId}`);
       return response;
     } catch (error: any) {
       console.error(`\n=== [AUTH API WORKSPACE ERROR] ===\nTenantId: ${tenantId}\nError:`, {
@@ -67,10 +70,11 @@ export const authApi = {
 
   /**
    * Logout — POST to /auth/logout.
-   * JWT is stateless: the caller must delete the stored token after this resolves.
+   * Ends the refresh-token session. Called after the phone has cleared its own copy, so the caller passes the
+   * ended session's Authorization header.
    */
-  logout: async (): Promise<void> => {
-    return apiClient.post<void>(API_ENDPOINTS.AUTH.LOGOUT);
+  logout: async (config: AxiosRequestConfig): Promise<void> => {
+    return apiClient.post<void>(API_ENDPOINTS.AUTH.LOGOUT, undefined, config);
   },
 
   /**

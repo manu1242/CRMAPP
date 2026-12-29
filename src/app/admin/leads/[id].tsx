@@ -19,6 +19,7 @@ import {
 import Toast from 'react-native-toast-message';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import * as ImagePicker from 'expo-image-picker';
+import { optimizePickerResult } from '../../../utils/imageOptimizer';
 import * as DocumentPicker from 'expo-document-picker';
 import {
   ArrowLeft,
@@ -74,18 +75,28 @@ import * as BookingService from '../../../admin/services/BookingService';
 import * as InvoiceService from '../../../admin/services/InvoiceService';
 import * as PaymentService from '../../../admin/services/PaymentService';
 import { getApiUrl } from '../../../api/remoteConfig';
+import { isTrustedAppUrl } from '../../../utils/safeUrl';
 import { useBottomNavSpacing } from '../../../hooks/useBottomNavSpacing';
 import { usePermission } from '../../../authorization/hooks/usePermission';
+import { useQuery } from '@tanstack/react-query';
+import { useAuthStore } from '../../../auth/store/authStore';
+import { LeadActionsService } from '../../../admin/services/LeadActionsService';
+import LeadPhonesCard from '../../../admin/components/LeadPhonesCard';
+import { DateTimeFields } from '../../../components/DateTimeField';
+import { allowsPastSchedule, isClosedStatus, nowInCrm, scheduleError, splitDateTime, suggestedSchedule, toApiDateTime, formatTimeValue } from '../../../utils/crmDateTime';
+import { CallOutcomeSheet, RegistrationSheet } from '../../../admin/components/LeadListSheets';
 
 function openFileUrl(path: string | null | undefined) {
   if (!path) return;
-  if (path.startsWith('http://') || path.startsWith('https://') || path.startsWith('file://')) {
-    Linking.openURL(path);
-  } else {
-    const baseUrl = getApiUrl().replace(/\/$/, '');
-    const cleanPath = path.replace(/^\//, '');
-    Linking.openURL(`${baseUrl}/${cleanPath}`);
+  // Server-supplied paths: absolute links must be on our own domain; file:// and other schemes are refused.
+  const fullUrl = /^[a-z][a-z0-9+.-]*:/i.test(path)
+    ? path
+    : `${getApiUrl().replace(/\/$/, '')}/${path.replace(/^\//, '')}`;
+  if (!isTrustedAppUrl(fullUrl)) {
+    Toast.show({ type: 'error', text1: 'Can’t open this file', text2: 'The link is not from your CRM server.' });
+    return;
   }
+  Linking.openURL(fullUrl).catch(() => Toast.show({ type: 'error', text1: 'Couldn’t open the file' }));
 }
 
 // Safe date formatters
@@ -236,10 +247,35 @@ export default function LeadDetailsScreen() {
   );
 
   const { can, canEdit, canDelete, isAdmin, isSuperAdmin } = usePermission();
-  const canEditLead = isAdmin || isSuperAdmin || canEdit('Leads') || can('Edit', '/admin/leads') || can('Edit', 'Leads');
-  const canDeleteLead = isAdmin || isSuperAdmin || canDelete('Leads') || can('Delete', '/admin/leads') || can('Delete', 'Leads');
+  // Nothing can be done with a lead that isn't on screen: no Edit / Delete while loading or after a failure
+  const leadLoaded = !isLoadingDetails && !detailsError && !!selectedLeadDetails &&
+    String(selectedLeadDetails.contactInformation?.leadId ?? leadId) === String(leadId);
+  // A colleague's lead (web "View all") is read-only. The server answers this per lead; older servers send
+  // no flags, then the page permissions decide as before.
+  const canManageLead = selectedLeadDetails?.canManageLead !== false;
+  const canEditLead =
+    canManageLead &&
+    (selectedLeadDetails?.canEditLead ??
+      (isAdmin || isSuperAdmin || canEdit('Leads') || can('Edit', '/admin/leads') || can('Edit', 'Leads')));
+  const canDeleteLead =
+    canManageLead &&
+    (selectedLeadDetails?.canDeleteLead ??
+      (isAdmin || isSuperAdmin || canDelete('Leads') || can('Delete', '/admin/leads') || can('Delete', 'Leads')));
 
   const [activeTab, setActiveTab] = useState<TabType>('contact');
+
+  // Web Lead details permission flags (call logging, lead registration) — same cache as the Leads list
+  const authUser = useAuthStore((st) => st.user);
+  const leadMetaQuery = useQuery({
+    queryKey: ['leadPageMeta', authUser?.tenantId ?? 0, authUser?.userId ?? 0],
+    queryFn: () => LeadActionsService.getMeta(),
+    staleTime: 5 * 60 * 1000,
+  });
+  const leadMeta = leadMetaQuery.data ?? null;
+  const [callOutcomeOpen, setCallOutcomeOpen] = useState(false);
+  const [savingCall, setSavingCall] = useState(false);
+  const [registrationOpen, setRegistrationOpen] = useState(false);
+  const [savingRegistration, setSavingRegistration] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
   const [assignModalOpen, setAssignModalOpen] = useState(false);
   const [stageModalOpen, setStageModalOpen] = useState(false);
@@ -328,8 +364,9 @@ export default function LeadDetailsScreen() {
   const [editingFollowUpId, setEditingFollowUpId] = useState<number | null>(null);
   const [formStage, setFormStage] = useState('Site Visit Requested');
   const [formStatus, setFormStatus] = useState('Scheduled');
-  const [formDate, setFormDate] = useState(new Date().toISOString().split('T')[0] + 'T10:00:00');
-  const [formTime, setFormTime] = useState('10:00 AM');
+  const [formDate, setFormDate] = useState(''); // yyyy-MM-dd
+  const [formTime, setFormTime] = useState(''); // HH:mm
+  const [savedSchedule, setSavedSchedule] = useState<{ date: string; time: string } | undefined>();
   const [formComments, setFormComments] = useState('');
   const [formRating, setFormRating] = useState('5');
   const [formInterest, setFormInterest] = useState('Interested');
@@ -559,9 +596,46 @@ export default function LeadDetailsScreen() {
   const siteVisits = selectedLeadDetails?.siteVisits || [];
   const transitions = selectedLeadDetails?.transitions || [];
 
-  const handleCall = () => {
-    if (contact?.phone) {
-      Linking.openURL(`tel:${contact.phone}`);
+  // Web Lead details: Call logs the attempt (RecordLeadCall) and asks for the outcome after the call (SaveCallOutcome)
+  const callNumber = (phoneNumber?: string | null) => {
+    const phone = (phoneNumber || '').replace(/[^0-9+]/g, '');
+    if (!phone) return;
+    const id = Number(leadId || contact?.leadId);
+    if (leadMeta?.canLogCalls && id) {
+      LeadActionsService.recordCall(id).catch(() => {});
+      setCallOutcomeOpen(true); // shown when the user returns from the dialer
+    }
+    Linking.openURL(`tel:${phone}`);
+  };
+  const handleCall = () => callNumber(contact?.phone);
+
+  const saveCallOutcome = async (outcome: string, details: string) => {
+    const id = Number(leadId || contact?.leadId);
+    setSavingCall(true);
+    try {
+      const res = await LeadActionsService.saveCallOutcome(id, outcome, details);
+      Toast.show({ type: 'success', text1: 'Call outcome saved', text2: res?.message });
+      setCallOutcomeOpen(false);
+      fetchLeadDetails(id);
+    } catch (err: any) {
+      Toast.show({ type: 'error', text1: 'Couldn’t save the outcome', text2: err?.response?.data?.message || err?.message });
+    } finally {
+      setSavingCall(false);
+    }
+  };
+
+  const saveRegistration = async (status: string) => {
+    const id = Number(leadId || contact?.leadId);
+    setSavingRegistration(true);
+    try {
+      const res = await LeadActionsService.updateRegistration(id, status);
+      Toast.show({ type: 'success', text1: 'Registration updated', text2: res?.message || status });
+      setRegistrationOpen(false);
+      fetchLeadDetails(id);
+    } catch (err: any) {
+      Toast.show({ type: 'error', text1: 'Couldn’t update registration', text2: err?.response?.data?.message || err?.message });
+    } finally {
+      setSavingRegistration(false);
     }
   };
 
@@ -641,8 +715,10 @@ export default function LeadDetailsScreen() {
     setEditingFollowUpId(null);
     setFormStage(type === 'sitevisit' ? 'Site Visit Requested' : 'Office Meeting');
     setFormStatus('Scheduled');
-    setFormDate(new Date().toISOString().split('T')[0] + 'T10:00:00');
-    setFormTime('10:00 AM');
+    const next = suggestedSchedule();
+    setFormDate(next.date);
+    setFormTime(next.time);
+    setSavedSchedule(undefined);
     setFormComments('');
     setFormRating('5');
     setFormInterest('Interested');
@@ -661,8 +737,11 @@ export default function LeadDetailsScreen() {
     setEditingFollowUpId(item.followUpId);
     setFormStage(item.stage || 'Office Meeting');
     setFormStatus(item.status || 'Scheduled');
-    setFormDate(item.followUpDate || new Date().toISOString().split('T')[0] + 'T10:00:00');
-    setFormTime(item.followUpTime || '10:00 AM');
+    // Keep the saved date and time; only what the user changes is changed
+    const saved = splitDateTime(item.followUpDate, item.followUpTime);
+    setFormDate(saved.date);
+    setFormTime(saved.time);
+    setSavedSchedule(saved);
     setFormComments(item.comments || '');
     setFormRating(item.rating || '5');
     setFormInterest(item.interestStatus || 'Interested');
@@ -687,12 +766,13 @@ export default function LeadDetailsScreen() {
       });
       return;
     }
-    if (!formDate || !formDate.trim()) {
-      Toast.show({
-        type: 'error',
-        text1: 'Validation Error',
-        text2: 'Follow-up Date is required.',
-      });
+    const noDate = editingFollowUpId !== null && !formDate && isClosedStatus(formStatus);
+    const problem = noDate ? null : scheduleError(formDate, formTime, {
+      allowPast: allowsPastSchedule(formStatus, formStage),
+      unchangedFrom: savedSchedule,
+    });
+    if (problem) {
+      Toast.show({ type: 'error', text1: 'Check the date and time', text2: problem });
       return;
     }
 
@@ -701,22 +781,22 @@ export default function LeadDetailsScreen() {
     const payload = {
       stage: formStage,
       status: formStatus,
-      followUpDate: formDate,
+      followUpDate: noDate ? null : toApiDateTime(formDate, formTime), // India time, as the CRM stores it
       followUpTime: formTime,
       comments: formComments,
       interestStatus: formInterest,
       rating: formRating,
     };
 
-    let success = false;
+    let failure: string | null;
     if (editingFollowUpId !== null) {
-      success = await editLeadFollowUp(leadId, editingFollowUpId, payload);
+      failure = await editLeadFollowUp(leadId, editingFollowUpId, payload);
     } else {
-      success = await addLeadFollowUp(leadId, payload);
+      failure = await addLeadFollowUp(leadId, payload);
     }
 
     setIsSubmittingForm(false);
-    if (success) {
+    if (!failure) {
       setIsModalOpen(false);
       Toast.show({
         type: 'success',
@@ -726,8 +806,8 @@ export default function LeadDetailsScreen() {
     } else {
       Toast.show({
         type: 'error',
-        text1: 'Submission Error',
-        text2: 'Failed to save entry. Please try again.',
+        text1: 'Not saved',
+        text2: failure,
       });
     }
   };
@@ -807,11 +887,11 @@ export default function LeadDetailsScreen() {
   const handlePickImage = async () => {
     setUploadPickerModalOpen(false);
     try {
-      const result = await ImagePicker.launchImageLibraryAsync({
+      const result = await optimizePickerResult(await ImagePicker.launchImageLibraryAsync({
         mediaTypes: ['images'],
         allowsEditing: false,
         quality: 0.8,
-      });
+      }));
 
       if (!result.canceled && result.assets && result.assets.length > 0) {
         const asset = result.assets[0];
@@ -841,10 +921,10 @@ export default function LeadDetailsScreen() {
         return;
       }
 
-      const result = await ImagePicker.launchCameraAsync({
+      const result = await optimizePickerResult(await ImagePicker.launchCameraAsync({
         allowsEditing: false,
         quality: 0.8,
-      });
+      }));
 
       if (!result.canceled && result.assets && result.assets.length > 0) {
         const asset = result.assets[0];
@@ -936,7 +1016,7 @@ export default function LeadDetailsScreen() {
 
         {/* Action Buttons: Edit and Delete */}
         <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
-          {canEditLead && (
+          {leadLoaded && canEditLead && (
             <TouchableOpacity
               onPress={handleEditLead}
               style={{
@@ -957,7 +1037,7 @@ export default function LeadDetailsScreen() {
             </TouchableOpacity>
           )}
 
-          {canDeleteLead && (
+          {leadLoaded && canDeleteLead && (
             <TouchableOpacity
               onPress={handleDeleteLead}
               disabled={isDeleting}
@@ -1004,13 +1084,17 @@ export default function LeadDetailsScreen() {
         <View style={{ flex: 1, justifyContent: 'center', alignItems: 'center', padding: 24 }}>
           <AlertCircle size={48} color="#ef4444" />
           <Text style={{ color: textColor, fontSize: 16, fontWeight: '600', marginTop: 12, textAlign: 'center' }}>
-            Failed to Load Lead Details
+            {detailsError.title}
           </Text>
           <Text style={{ color: subTextColor, fontSize: 13, textAlign: 'center', marginTop: 6, marginBottom: 20 }}>
-            {detailsError}
+            {detailsError.message}
           </Text>
-          <TouchableOpacity onPress={onRefresh} style={styles.retryBtn}>
-            <Text style={{ color: '#ffffff', fontWeight: '600' }}>Try Again</Text>
+          <TouchableOpacity
+            onPress={detailsError.canRetry ? onRefresh : () => router.replace('/admin/leads' as any)}
+            style={styles.retryBtn}
+            accessibilityRole="button"
+          >
+            <Text style={{ color: '#ffffff', fontWeight: '600' }}>{detailsError.canRetry ? 'Try Again' : 'Go to Leads'}</Text>
           </TouchableOpacity>
         </View>
       ) : (
@@ -1050,6 +1134,7 @@ export default function LeadDetailsScreen() {
               <View style={{ position: 'relative', zIndex: 99 }}>
                 <TouchableOpacity
                   onPress={() => setStatusDropdownOpen((o) => !o)}
+                  disabled={!canManageLead}
                   activeOpacity={0.75}
                   style={[styles.pillBadge, { backgroundColor: '#3b82f615', borderWidth: 1, borderColor: '#3b82f630' }]}
                 >
@@ -1061,7 +1146,7 @@ export default function LeadDetailsScreen() {
                       {contact?.status || 'Active'}
                     </Text>
                   )}
-                  <ChevronDown size={10} color="#3b82f6" style={{ marginLeft: 2 }} />
+                  {canManageLead && <ChevronDown size={10} color="#3b82f6" style={{ marginLeft: 2 }} />}
                 </TouchableOpacity>
 
                 {/* Dropdown */}
@@ -1134,13 +1219,14 @@ export default function LeadDetailsScreen() {
               <TouchableOpacity
                 activeOpacity={0.75}
                 onPress={() => setStageModalOpen(true)}
+                disabled={!canManageLead}
                 style={[styles.pillBadge, { backgroundColor: '#8b5cf615', borderWidth: 1, borderColor: '#8b5cf630' }]}
               >
                 <Briefcase size={12} color="#8b5cf6" />
                 <Text style={[styles.pillBadgeText, { color: '#8b5cf6' }]}>
                   {contact?.stage || 'Set Stage'}
                 </Text>
-                <Pen size={10} color="#8b5cf6" style={{ marginLeft: 2 }} />
+                {canManageLead && <Pen size={10} color="#8b5cf6" style={{ marginLeft: 2 }} />}
               </TouchableOpacity>
               {contact?.source && (
                 <View style={[styles.pillBadge, { backgroundColor: '#10b98115' }]}>
@@ -1187,6 +1273,7 @@ export default function LeadDetailsScreen() {
                 </Text>
               </TouchableOpacity>
 
+              {canManageLead && (
               <TouchableOpacity
                 onPress={() => setAssignModalOpen(true)}
                 style={[styles.actionBtn, { backgroundColor: '#8b5cf615' }]}
@@ -1196,7 +1283,13 @@ export default function LeadDetailsScreen() {
                   Assign
                 </Text>
               </TouchableOpacity>
+              )}
             </View>
+            {!canManageLead && (
+              <Text style={{ fontSize: 12.5, color: subTextColor, marginTop: 12 }}>
+                View only. This lead is assigned to someone else, so you can’t change it.
+              </Text>
+            )}
           </View>
 
           {/* Horizontal Scrollable Tabs */}
@@ -1298,12 +1391,54 @@ export default function LeadDetailsScreen() {
               );
             })() : null}
 
+            {/* Web Lead details: all phone numbers (Manage → add / label / primary) and Lead Registration */}
+            {activeTab === 'contact' && contact ? (
+              <>
+                <LeadPhonesCard
+                  leadId={Number(leadId || contact.leadId)}
+                  phones={contact.phones}
+                  fallbackPhone={contact.phone}
+                  onCall={callNumber}
+                  onSaved={() => fetchLeadDetails(Number(leadId || contact.leadId))}
+                />
+                <View style={[styles.sectionCard, { backgroundColor: cardBg, borderColor: borderCol, marginTop: 12 }]}>
+                  <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
+                    <View style={{ flex: 1 }}>
+                      <Text style={{ fontSize: 12, fontWeight: '600', color: subTextColor }}>Lead Registration</Text>
+                      <Text style={{ fontSize: 15, fontWeight: '800', color: textColor, marginTop: 3 }}>
+                        {selectedLeadDetails?.leadRegistrationStatus || 'Not Registered'}
+                      </Text>
+                    </View>
+                    {leadMeta?.canEditRegistration && canManageLead ? (
+                      <TouchableOpacity
+                        onPress={() => setRegistrationOpen(true)}
+                        style={{ flexDirection: 'row', alignItems: 'center', gap: 5, height: 32, paddingHorizontal: 11, borderRadius: 10, backgroundColor: adminTheme.badgeBg }}
+                        accessibilityLabel="Change lead registration status"
+                      >
+                        <Text style={{ fontSize: 12.5, fontWeight: '800', color: adminTheme.brand }}>Change</Text>
+                      </TouchableOpacity>
+                    ) : null}
+                  </View>
+                </View>
+              </>
+            ) : null}
+
             {/* TAB 2: Property Requirements */}
             {activeTab === 'requirements' && (
               <View style={[styles.sectionCard, { backgroundColor: cardBg, borderColor: borderCol }]}>
                 <Text style={[styles.sectionTitle, { color: textColor }]}>Property Requirements</Text>
                 {/* Same titles/values as web Lead Details > Property Requirements (shown only when set) */}
                 <View style={styles.gridContainer}>
+                  {selectedLeadDetails?.interestedProject ? (
+                    <GridItem
+                      label="Interested Project"
+                      value={selectedLeadDetails.interestedProjectLocation
+                        ? `${selectedLeadDetails.interestedProject} · ${selectedLeadDetails.interestedProjectLocation}`
+                        : selectedLeadDetails.interestedProject}
+                      textColor={textColor}
+                      subTextColor={subTextColor}
+                    />
+                  ) : null}
                   {requirements?.preferredLocation ? (
                     <GridItem label="Preferred Location" value={requirements.preferredLocation} textColor={textColor} subTextColor={subTextColor} />
                   ) : null}
@@ -1403,6 +1538,7 @@ export default function LeadDetailsScreen() {
               <View style={[styles.sectionCard, { backgroundColor: cardBg, borderColor: borderCol }]}>
                 <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 16 }}>
                   <Text style={[styles.sectionTitle, { color: textColor, marginBottom: 0 }]}>Follow Ups & Schedule</Text>
+                  {canManageLead && (
                   <TouchableOpacity
                     onPress={() => openScheduleModal('followup')}
                     style={styles.addBtnSmall}
@@ -1410,6 +1546,7 @@ export default function LeadDetailsScreen() {
                     <Plus size={14} color="#ffffff" />
                     <Text style={styles.addBtnSmallText}>Add Follow-up</Text>
                   </TouchableOpacity>
+                  )}
                 </View>
 
                 {followUps.length === 0 ? (
@@ -1433,7 +1570,7 @@ export default function LeadDetailsScreen() {
                         </View>
 
                         <Text style={[styles.cardItemSub, { color: subTextColor, marginTop: 6 }]}>
-                          Date: {formatDate(item.followUpDate)} {item.followUpTime ? `· ${item.followUpTime}` : ''}
+                          Date: {item.followUpDate ? formatDate(item.followUpDate) : 'No date'} {item.followUpDate && item.followUpTime ? `· ${formatTimeValue(item.followUpTime) || item.followUpTime}` : ''}
                         </Text>
 
                         {item.comments ? (
@@ -1460,6 +1597,7 @@ export default function LeadDetailsScreen() {
                           )}
                         </View>
 
+                        {canManageLead && (
                         <View style={{ flexDirection: 'row', justifyContent: 'flex-end', marginTop: 10, paddingTop: 8, borderTopWidth: 1, borderTopColor: borderCol + '40' }}>
                           <TouchableOpacity
                             onPress={() => openEditScheduleModal(item)}
@@ -1469,6 +1607,7 @@ export default function LeadDetailsScreen() {
                             <Text style={{ color: '#3b82f6', fontSize: 12, fontWeight: '600' }}>Edit / Complete</Text>
                           </TouchableOpacity>
                         </View>
+                        )}
                       </View>
                     ))}
                   </View>
@@ -1482,6 +1621,7 @@ export default function LeadDetailsScreen() {
                 <Text style={[styles.sectionTitle, { color: textColor }]}>Internal Notes & Remarks</Text>
 
                 {/* Add Note Input Box */}
+                {canManageLead && (
                 <View style={[styles.addNoteBox, { backgroundColor: inputBg, borderColor: borderCol }]}>
                   <TextInput
                     style={[styles.noteInput, { color: textColor }]}
@@ -1509,6 +1649,7 @@ export default function LeadDetailsScreen() {
                     )}
                   </TouchableOpacity>
                 </View>
+                )}
 
                 {notes.length === 0 ? (
                   <EmptyState text="No notes added for this lead yet." subTextColor={subTextColor} />
@@ -1518,6 +1659,7 @@ export default function LeadDetailsScreen() {
                       <View key={note.noteId} style={[styles.cardItem, { backgroundColor: inputBg, borderColor: borderCol }]}>
                         <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'flex-start' }}>
                           <Text style={[styles.cardItemDesc, { color: textColor, flex: 1 }]}>{note.noteText}</Text>
+                          {canManageLead && (
                           <TouchableOpacity
                             onPress={() => handleDeleteNote(note.noteId)}
                             style={{ padding: 4, marginLeft: 8 }}
@@ -1525,6 +1667,7 @@ export default function LeadDetailsScreen() {
                           >
                             <Trash2 size={15} color="#ef4444" />
                           </TouchableOpacity>
+                          )}
                         </View>
                         <View style={{ flexDirection: 'row', justifyContent: 'space-between', marginTop: 8 }}>
                           <Text style={{ fontSize: 11, color: subTextColor }}>
@@ -1553,6 +1696,7 @@ export default function LeadDetailsScreen() {
                       <Paperclip size={18} color="#3b82f6" />
                       <Text style={[styles.sectionTitle, { color: textColor, marginBottom: 0 }]}>Lead Documents</Text>
                     </View>
+                    {canManageLead && (
                     <TouchableOpacity
                       onPress={handleUploadDocument}
                       disabled={isUploading}
@@ -1567,6 +1711,7 @@ export default function LeadDetailsScreen() {
                         </>
                       )}
                     </TouchableOpacity>
+                    )}
                   </View>
 
                   <Text style={{ fontSize: 11, color: subTextColor, marginBottom: 14 }}>
@@ -1644,6 +1789,7 @@ export default function LeadDetailsScreen() {
                                   <Download size={15} color="#3b82f6" />
                                 </TouchableOpacity>
                               ) : null}
+                              {canManageLead && (
                               <TouchableOpacity
                                 onPress={() => handleDeleteDocument(doc.uploadId)}
                                 style={{
@@ -1658,6 +1804,7 @@ export default function LeadDetailsScreen() {
                               >
                                 <Trash2 size={15} color="#ef4444" />
                               </TouchableOpacity>
+                              )}
                             </View>
                           </View>
                         );
@@ -1769,13 +1916,20 @@ export default function LeadDetailsScreen() {
                       <FileSpreadsheet size={18} color="#0284c7" />
                       <Text style={[styles.sectionTitle, { color: textColor, marginBottom: 0 }]}>Quotations</Text>
                     </View>
+                    {canManageLead && selectedLeadDetails?.canCreateQuotation !== false && (
                     <TouchableOpacity
                       style={[styles.addBtnSmall, { backgroundColor: '#0284c7' }]}
-                      onPress={() => router.push('/admin/SalesUnit/quotation')}
+                      onPress={() =>
+                        router.push({
+                          pathname: '/admin/SalesUnit/quotation/CreateQuotation',
+                          params: { leadId: String(leadId || contact?.leadId || ''), leadName: contact?.fullName || '' },
+                        } as any)
+                      }
                     >
                       <Plus size={14} color="#ffffff" />
                       <Text style={styles.addBtnSmallText}>New Quotation</Text>
                     </TouchableOpacity>
+                    )}
                   </View>
 
                   {quotations.length === 0 ? (
@@ -2107,7 +2261,7 @@ export default function LeadDetailsScreen() {
                               {/* 1. INTERESTED */}
                               <TouchableOpacity
                                 onPress={() => handleUpdateInterest(visit.followUpId, 'Interested')}
-                                disabled={isUpdatingThis}
+                                disabled={isUpdatingThis || !canManageLead}
                                 style={{
                                   flexDirection: 'row',
                                   alignItems: 'center',
@@ -2139,7 +2293,7 @@ export default function LeadDetailsScreen() {
                               {/* 2. NOT INTERESTED */}
                               <TouchableOpacity
                                 onPress={() => handleUpdateInterest(visit.followUpId, 'Not Interested')}
-                                disabled={isUpdatingThis}
+                                disabled={isUpdatingThis || !canManageLead}
                                 style={{
                                   flexDirection: 'row',
                                   alignItems: 'center',
@@ -2171,7 +2325,7 @@ export default function LeadDetailsScreen() {
                               {/* 3. COLD */}
                               <TouchableOpacity
                                 onPress={() => handleUpdateInterest(visit.followUpId, 'Cold')}
-                                disabled={isUpdatingThis}
+                                disabled={isUpdatingThis || !canManageLead}
                                 style={{
                                   flexDirection: 'row',
                                   alignItems: 'center',
@@ -2257,7 +2411,7 @@ export default function LeadDetailsScreen() {
           <View style={[styles.modalCard, { backgroundColor: cardBg, borderColor: borderCol }]}>
             <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 16 }}>
               <Text style={[styles.modalTitle, { color: textColor }]}>
-                {modalType === 'sitevisit' ? 'Schedule Site Visit' : 'Add Follow-up'}
+                {modalType === 'sitevisit' ? 'Schedule Site Visit' : editingFollowUpId !== null ? 'Edit Follow-up' : 'Add Follow-up'}
               </Text>
               <TouchableOpacity onPress={() => setIsModalOpen(false)}>
                 <X size={20} color={subTextColor} />
@@ -2332,11 +2486,15 @@ export default function LeadDetailsScreen() {
               )}
 
               {/* Date Input */}
-              <Text style={[styles.inputLabel, { color: subTextColor }]}>Date & Time (ISO) *</Text>
-              <TextInput
-                style={[styles.modalInput, { backgroundColor: inputBg, color: textColor, borderWidth: 1, borderColor: borderCol }]}
-                value={formDate}
-                onChangeText={setFormDate}
+              <Text style={[styles.inputLabel, { color: subTextColor }]}>Date & time (India time) *</Text>
+              <DateTimeFields
+                date={formDate}
+                time={formTime}
+                minDate={allowsPastSchedule(formStatus, formStage) ? undefined : nowInCrm().date}
+                onChange={(date, time) => {
+                  setFormDate(date);
+                  setFormTime(time);
+                }}
               />
 
               {/* Rating Selection */}
@@ -2625,6 +2783,23 @@ export default function LeadDetailsScreen() {
           </Pressable>
         </Pressable>
       </Modal>
+      <CallOutcomeSheet
+        visible={callOutcomeOpen}
+        leadName={contact?.fullName || 'this lead'}
+        outcomes={leadMeta?.callOutcomes ?? []}
+        busy={savingCall}
+        onClose={() => !savingCall && setCallOutcomeOpen(false)}
+        onSave={saveCallOutcome}
+      />
+      <RegistrationSheet
+        visible={registrationOpen}
+        leadName={contact?.fullName || 'this lead'}
+        current={selectedLeadDetails?.leadRegistrationStatus || 'Not Registered'}
+        statuses={leadMeta?.registrationStatuses ?? []}
+        busy={savingRegistration}
+        onClose={() => !savingRegistration && setRegistrationOpen(false)}
+        onSave={saveRegistration}
+      />
     </View>
   );
 }

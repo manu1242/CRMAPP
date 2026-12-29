@@ -18,6 +18,9 @@ import { getAdminTheme } from '../../../theme/adminTheme';
 import { useAgent, useDeleteAgent, useUploadAgentDocument, useDeleteAgentDocument, useApproveAgent, useRejectAgent } from '../../../admin/hooks/useAgents';
 import { AgentsService } from '../../../admin/services/Agentservice';
 import * as ImagePicker from 'expo-image-picker';
+import { optimizePickerResult } from '../../../utils/imageOptimizer';
+
+import { photoLibraryAccess } from '../../../utils/photoLibraryAccess';
 import * as DocumentPicker from 'expo-document-picker';
 import Toast from 'react-native-toast-message';
 import { useQueryClient } from '@tanstack/react-query';
@@ -45,8 +48,10 @@ import {
   Image as ImageIcon,
   X,
 } from 'lucide-react-native';
+import { usePermissions } from '../../../authorization/hooks/usePermission';
 
 export default function AgentDetailsScreen() {
+  const { can, canEdit, canDelete } = usePermissions();
   const router = useRouter();
   const { id } = useLocalSearchParams<{ id: string }>();
   const { isDark } = useTheme();
@@ -120,17 +125,17 @@ export default function AgentDetailsScreen() {
   const handlePickImage = async () => {
     setPickerModalOpen(false);
     try {
-      const permission = await ImagePicker.requestMediaLibraryPermissionsAsync();
+      const permission = await photoLibraryAccess();
       if (!permission.granted) {
         Alert.alert('Permission Denied', 'We need photo library permission to upload images.');
         return;
       }
 
-      const result = await ImagePicker.launchImageLibraryAsync({
+      const result = await optimizePickerResult(await ImagePicker.launchImageLibraryAsync({
         mediaTypes: ['images'],
         allowsEditing: false,
         quality: 0.8,
-      });
+      }));
 
       if (!result.canceled && result.assets && result.assets.length > 0) {
         const asset = result.assets[0];
@@ -159,10 +164,10 @@ export default function AgentDetailsScreen() {
         return;
       }
 
-      const result = await ImagePicker.launchCameraAsync({
+      const result = await optimizePickerResult(await ImagePicker.launchCameraAsync({
         allowsEditing: false,
         quality: 0.8,
-      });
+      }));
 
       if (!result.canceled && result.assets && result.assets.length > 0) {
         const asset = result.assets[0];
@@ -554,7 +559,7 @@ export default function AgentDetailsScreen() {
           <Text style={{ fontSize: 11, color: subTextColor, marginTop: 1 }}>ID: #{agent.agentId}</Text>
         </View>
         <View style={{ flexDirection: 'row', gap: 8, alignItems: 'center' }}>
-          {(agent.status.toLowerCase() === 'pending' || agent.status.toLowerCase() === 'rejected') && (
+          {canEdit('Agent') && (agent.status.toLowerCase() === 'pending' || agent.status.toLowerCase() === 'rejected') && (
             <TouchableOpacity
               onPress={handleApprove}
               style={{
@@ -569,7 +574,7 @@ export default function AgentDetailsScreen() {
               <Check size={16} color="#10b981" strokeWidth={2.5} />
             </TouchableOpacity>
           )}
-          {agent.status.toLowerCase() === 'pending' && (
+          {canEdit('Agent') && agent.status.toLowerCase() === 'pending' && (
             <TouchableOpacity
               onPress={handleReject}
               style={{
@@ -596,6 +601,7 @@ export default function AgentDetailsScreen() {
           >
             <Edit2 size={16} color={brandColor} />
           </TouchableOpacity>
+          {canDelete('Agent') && (
           <TouchableOpacity
             onPress={handleDelete}
             style={{
@@ -608,6 +614,7 @@ export default function AgentDetailsScreen() {
           >
             <Trash2 size={16} color="#ef4444" />
           </TouchableOpacity>
+          )}
         </View>
       </View>
 
@@ -710,6 +717,7 @@ export default function AgentDetailsScreen() {
             </View>
 
             <View style={{ flexDirection: 'row', gap: 10, marginTop: 4 }}>
+              {canEdit('Agent') && (
               <TouchableOpacity
                 onPress={handleApprove}
                 activeOpacity={0.8}
@@ -727,8 +735,9 @@ export default function AgentDetailsScreen() {
                 <Check size={16} color="#ffffff" strokeWidth={2.5} />
                 <Text style={{ color: '#ffffff', fontSize: 12, fontWeight: '700' }}>Approve Agent</Text>
               </TouchableOpacity>
+              )}
 
-              {agent.status.toLowerCase() === 'pending' && (
+              {canEdit('Agent') && agent.status.toLowerCase() === 'pending' && (
                 <TouchableOpacity
                   onPress={handleReject}
                   activeOpacity={0.8}
@@ -936,6 +945,7 @@ export default function AgentDetailsScreen() {
                       </TouchableOpacity>
 
                       {/* Delete Action */}
+                      {canDelete('Agent') && (
                       <TouchableOpacity
                         onPress={() => handleDeleteDocument(doc.documentId, doc.documentName)}
                         style={{
@@ -948,11 +958,13 @@ export default function AgentDetailsScreen() {
                       >
                         <Trash2 size={14} color="#ef4444" />
                       </TouchableOpacity>
+                      )}
                     </View>
                   </View>
 
                   {doc.verificationStatus.toLowerCase() !== 'approved' && (
                     <View style={{ flexDirection: 'row', gap: 8 }}>
+                      {canEdit('Agent') && (
                       <TouchableOpacity
                         onPress={() => handleApproveDocument(doc.documentId)}
                         disabled={docBusyId === doc.documentId}
@@ -960,7 +972,8 @@ export default function AgentDetailsScreen() {
                       >
                         <Text style={{ fontSize: 11, fontWeight: '700', color: '#10b981' }}>Approve</Text>
                       </TouchableOpacity>
-                      {doc.verificationStatus.toLowerCase() !== 'rejected' && (
+                      )}
+                      {canEdit('Agent') && doc.verificationStatus.toLowerCase() !== 'rejected' && (
                         <TouchableOpacity
                           onPress={() => { setDocRejectReason(''); setDocRejectTarget({ id: doc.documentId, name: doc.documentName }); }}
                           disabled={docBusyId === doc.documentId}
@@ -1133,6 +1146,7 @@ export default function AgentDetailsScreen() {
             </View>
 
             {/* Action Button */}
+            {can('BulkUpload', 'Agent') && (
             <TouchableOpacity
               disabled={uploadDocMutation.isPending}
               onPress={handleUploadDocument}
@@ -1157,6 +1171,7 @@ export default function AgentDetailsScreen() {
                 </>
               )}
             </TouchableOpacity>
+            )}
           </View>
         </View>
       </Modal>

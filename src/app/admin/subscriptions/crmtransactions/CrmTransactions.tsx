@@ -12,6 +12,10 @@ import {
   Platform,
   Alert,
 } from 'react-native';
+import * as WebBrowser from 'expo-web-browser';
+import { PLAN_PURCHASES_ENABLED } from '../../../../config/billing';
+import { downloadAndShareFile } from '../../../../Services/downloadService';
+import { exportToExcel, exportToCSV } from '../../../../Services/exportService';
 import { useRouter } from 'expo-router';
 import Toast from 'react-native-toast-message';
 import { useTheme } from '../../../../contexts/ThemeContext';
@@ -37,6 +41,8 @@ import {
   FileSpreadsheet,
   FileText,
 } from 'lucide-react-native';
+import { DateField } from '../../../../components/DateTimeField';
+import { nowInCrm } from '../../../../utils/crmDateTime';
 import {
   subscriptionService,
   CrmTransactionItem,
@@ -193,24 +199,17 @@ export default function CrmTransactionsScreen() {
     !!searchQuery.trim() ||
     selectedSort !== 'date-desc';
 
-  // Invoice Download
-  const handleDownloadInvoice = (tx: CrmTransactionItem) => {
-    try {
-      const baseUrl = getApiUrl().replace(/\/$/, '');
-      const downloadUrl = `${baseUrl}/SaasSubscription/DownloadInvoice?transactionId=${tx.transactionId}`;
-      Linking.openURL(downloadUrl);
-      Toast.show({
-        type: 'info',
-        text1: 'Downloading Invoice / Receipt',
-        text2: `Invoice #${tx.invoiceNumber} requested`,
-      });
-    } catch (err: any) {
-      Toast.show({
-        type: 'error',
-        text1: 'Download Failed',
-        text2: 'Could not open invoice download link',
-      });
-    }
+  // Invoice / receipt — web DownloadInvoice through the API (app token, no web login needed)
+  const handleDownloadInvoice = async (tx: CrmTransactionItem) => {
+    setActionLoadingId(tx.transactionId);
+    const ok = await downloadAndShareFile({
+      url: `/api/v1/saas-plan/transactions/${tx.transactionId}/invoice`,
+      fileName: `Receipt_${String(tx.invoiceNumber || tx.transactionId).replace(/[^a-zA-Z0-9_-]/g, '_')}.html`,
+      mimeType: 'text/html',
+      dialogTitle: `Receipt ${tx.invoiceNumber || tx.transactionId}`,
+    });
+    setActionLoadingId(null);
+    if (!ok) Toast.show({ type: 'error', text1: 'Download failed', text2: 'Could not download this receipt.' });
   };
 
   // Retry Payment
@@ -218,15 +217,10 @@ export default function CrmTransactionsScreen() {
     try {
       setActionLoadingId(tx.transactionId);
       const res = await subscriptionService.retryCrmTransaction(tx.transactionId);
-      if (res && res.success) {
-        Toast.show({
-          type: 'success',
-          text1: 'Retry Payment Initiated',
-          text2: 'Redirecting to payment checkout...',
-        });
-        const baseUrl = getApiUrl().replace(/\/$/, '');
-        const payUrl = `${baseUrl}/SaasSubscription/Pay?orderId=${tx.razorpayOrderId || tx.transactionReference}`;
-        Linking.openURL(payUrl);
+      if (res && res.success && res.paymentUrl) {
+        // Server's payment page (a fresh order for failed / expired payments — web RetryTransaction)
+        await WebBrowser.openBrowserAsync(res.paymentUrl);
+        fetchCrmTransactions(true);
       } else {
         Toast.show({
           type: 'error',
@@ -238,7 +232,7 @@ export default function CrmTransactionsScreen() {
       Toast.show({
         type: 'error',
         text1: 'Retry Failed',
-        text2: err?.message || 'Could not retry payment',
+        text2: err?.response?.data?.message || err?.message || 'Could not retry payment',
       });
     } finally {
       setActionLoadingId(null);
@@ -277,7 +271,7 @@ export default function CrmTransactionsScreen() {
               Toast.show({
                 type: 'error',
                 text1: 'Error',
-                text2: err?.message || 'Failed to cancel transaction',
+                text2: err?.response?.data?.message || err?.message || 'Failed to cancel transaction',
               });
             } finally {
               setActionLoadingId(null);
@@ -288,19 +282,29 @@ export default function CrmTransactionsScreen() {
     );
   };
 
-  // Export handlers
-  const handleExport = (format: 'excel' | 'csv') => {
+  // Export the listed transactions (Excel / CSV) — the old web export URL does not exist on the server
+  const handleExport = async (format: 'excel' | 'csv') => {
     setPickerModalType(null);
-    const baseUrl = getApiUrl().replace(/\/$/, '');
-    const statusParam = selectedStatus !== 'All Status' ? selectedStatus : '';
-    const typeParam = selectedType !== 'All Types' ? selectedType : '';
-    const exportUrl = `${baseUrl}/SaasSubscription/ExportTransactions?format=${format}&status=${encodeURIComponent(statusParam)}&type=${encodeURIComponent(typeParam)}&fromDate=${encodeURIComponent(fromDate)}&toDate=${encodeURIComponent(toDate)}`;
-    Linking.openURL(exportUrl);
-    Toast.show({
-      type: 'info',
-      text1: `Exporting as ${format.toUpperCase()}`,
-      text2: 'Download started in browser',
-    });
+    if (!transactions.length) {
+      Toast.show({ type: 'info', text1: 'Nothing to export' });
+      return;
+    }
+    const columns = [
+      { header: 'Invoice', key: 'invoiceNumber' },
+      { header: 'Date', key: 'transactionDate', formatter: (v: any) => (v ? String(v).replace('T', ' ').slice(0, 16) : '') },
+      { header: 'Plan', key: 'planName' },
+      { header: 'Billing Cycle', key: 'billingCycle' },
+      { header: 'Type', key: 'transactionType' },
+      { header: 'Amount', key: 'amount' },
+      { header: 'Tax', key: 'taxAmount' },
+      { header: 'Net Amount', key: 'netAmount' },
+      { header: 'Status', key: 'status' },
+      { header: 'Payment Method', key: 'paymentMethod' },
+      { header: 'Reference', key: 'transactionReference' },
+    ];
+    const fileName = `CRM_Transactions_${new Date().toISOString().slice(0, 10)}`;
+    if (format === 'excel') await exportToExcel({ data: transactions, fileName, sheetName: 'CRM Transactions', columns });
+    else await exportToCSV({ data: transactions, fileName, columns });
   };
 
   // Date formatter matching web format: Nov 11, 2026 08:41
@@ -1147,7 +1151,8 @@ export default function CrmTransactionsScreen() {
                     tx.transactionType !== 'Refund' &&
                     tx.transactionType !== 'Cancellation' && (
                       <View style={{ flexDirection: 'row', gap: 10, marginTop: 4 }}>
-                        {/* Retry Payment Button */}
+                        {/* Retry Payment Button — hidden in store builds (no purchases outside the stores' billing) */}
+                        {PLAN_PURCHASES_ENABLED && (
                         <TouchableOpacity
                           onPress={() => handleRetryPayment(tx)}
                           disabled={isActionLoading}
@@ -1174,6 +1179,7 @@ export default function CrmTransactionsScreen() {
                             </>
                           )}
                         </TouchableOpacity>
+                        )}
 
                         {/* Cancel Button */}
                         <TouchableOpacity
@@ -1397,33 +1403,18 @@ export default function CrmTransactionsScreen() {
             {/* DATE PICKER MODAL */}
             {pickerModalType === 'date' && (
               <View style={{ gap: 12 }}>
-                <Text style={{ fontSize: 12, color: subTextColor }}>
-                  Enter date in YYYY-MM-DD format (e.g. 2026-11-18) or use quick presets below:
-                </Text>
-
-                <TextInput
-                  placeholder="YYYY-MM-DD"
-                  placeholderTextColor={subTextColor}
+                <DateField
+                  label={dateFieldTarget === 'from' ? 'From date' : 'To date'}
                   value={tempDateInput}
-                  onChangeText={setTempDateInput}
-                  style={{
-                    backgroundColor: inputBg,
-                    borderRadius: 8,
-                    borderWidth: 1,
-                    borderColor: borderCol,
-                    paddingHorizontal: 12,
-                    paddingVertical: 10,
-                    fontSize: 14,
-                    color: textColor,
-                  }}
+                  onChange={setTempDateInput}
+                  clearable
                 />
 
                 {/* Quick Presets */}
                 <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6 }}>
                   <TouchableOpacity
                     onPress={() => {
-                      const today = new Date().toISOString().split('T')[0];
-                      setTempDateInput(today);
+                      setTempDateInput(nowInCrm().date);
                     }}
                     style={{
                       paddingHorizontal: 10,
@@ -1439,9 +1430,7 @@ export default function CrmTransactionsScreen() {
 
                   <TouchableOpacity
                     onPress={() => {
-                      const d = new Date();
-                      d.setDate(d.getDate() - 7);
-                      setTempDateInput(d.toISOString().split('T')[0]);
+                      setTempDateInput(nowInCrm(Date.now() - 7 * 86400000).date);
                     }}
                     style={{
                       paddingHorizontal: 10,
@@ -1457,9 +1446,7 @@ export default function CrmTransactionsScreen() {
 
                   <TouchableOpacity
                     onPress={() => {
-                      const d = new Date();
-                      d.setDate(d.getDate() - 30);
-                      setTempDateInput(d.toISOString().split('T')[0]);
+                      setTempDateInput(nowInCrm(Date.now() - 30 * 86400000).date);
                     }}
                     style={{
                       paddingHorizontal: 10,

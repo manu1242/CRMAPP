@@ -18,12 +18,12 @@ import {
     X,
     ChevronDown,
     ChevronLeft,
-    ChevronRight,
     Check,
     Search,
-    CalendarDays,
     FileCheck,
 } from 'lucide-react-native';
+import { DateTimeFields } from '../../../components/DateTimeField';
+import { allowsPastSchedule, nowInCrm, scheduleError, splitDateTime, suggestedSchedule, toApiDateTime } from '../../../utils/crmDateTime';
 import Toast from 'react-native-toast-message';
 import { useQuery } from '@tanstack/react-query';
 
@@ -39,18 +39,11 @@ import {
 } from '../../../admin/hooks/useLeadsQuery';
 import { AddLeadPayload } from '../../../admin/models/LeadTypes';
 import { useBottomNavSpacing } from '../../../hooks/useBottomNavSpacing';
+import { DEFAULT_LEAD_STAGES, requiresStageReason } from '../../../utils/leadStageReason';
+import { toLocalIndianPhone } from '../../../utils/phone';
 
 // Initial Fallback Dropdown Option Values (used before API loads or as error recovery)
-const FALLBACK_STAGES = [
-    'New',
-    'Office Meeting',
-    'Site Visit Requested',
-    'Site Visit Done',
-    'Quotation',
-    'Quotation Sent',
-    'Negotiation',
-    'Booked',
-];
+const FALLBACK_STAGES = DEFAULT_LEAD_STAGES;
 const FALLBACK_STATUSES = ['Active', 'New', 'Contacted', 'Qualified', 'Lost', 'Cold', 'Warm', 'Hot'];
 const FALLBACK_SOURCES = ['Website', 'Referral', 'Walk-in', 'Social Media', 'Advertisement', 'Other'];
 const FALLBACK_RATINGS = ['1 Star', '2 Stars', '3 Stars', '4 Stars', '5 Stars'];
@@ -81,7 +74,8 @@ export default function AddLead() {
         stage: '',
         status: '',
         source: '',
-        followUpDate: '',
+        followUpDate: '', // yyyy-MM-dd
+        followUpTime: '', // HH:mm
         rating: '',
         preferredLocation: '',
         sqft: '',
@@ -96,6 +90,13 @@ export default function AddLead() {
         comments: '',
     });
 
+    // Web parity: Junk / Dummy Lead / No Requirement need a reason (only when the stage changes)
+    const [stageReason, setStageReason] = useState('');
+    const [originalStage, setOriginalStage] = useState('');
+    const needsStageReason =
+        requiresStageReason(form.stage) &&
+        form.stage.trim().toLowerCase() !== originalStage.trim().toLowerCase();
+
     // Selector Modal state
     const [selectorConfig, setSelectorConfig] = useState<{
         visible: boolean;
@@ -106,9 +107,8 @@ export default function AddLead() {
 
     const [execQuery, setExecQuery] = useState('');
 
-    // Custom Calendar state
-    const [showDatePicker, setShowDatePicker] = useState(false);
-    const [calendarMonth, setCalendarMonth] = useState(new Date());
+    /** The follow-up as saved: an unchanged one is accepted even when it is in the past. */
+    const [savedSchedule, setSavedSchedule] = useState<{ date: string; time: string }>();
 
     // Dynamic Theme Colors
     const bgColor = adminTheme.primaryBg;
@@ -154,19 +154,20 @@ export default function AddLead() {
             const contact = leadDetailsRes.data.contactInformation || {};
             const requirements = leadDetailsRes.data.propertyRequirements || {};
 
-            let parsedDate = '';
-            if (contact.followUpDate) {
-                parsedDate = contact.followUpDate.split('T')[0];
-            }
+            const schedule = splitDateTime(contact.followUpDate);
+            setSavedSchedule(schedule);
 
+            setOriginalStage(contact.stage || '');
             setForm({
                 name: contact.fullName || '',
-                contact: contact.phone || '',
+                // Stored as E.164 (+91…) since 070d3a0; the form edits the 10-digit number
+                contact: toLocalIndianPhone(contact.phone),
                 email: contact.email || '',
                 stage: contact.stage || '',
                 status: contact.status || '',
                 source: contact.source || '',
-                followUpDate: parsedDate,
+                followUpDate: schedule.date,
+                followUpTime: schedule.time,
                 rating: contact.rating || '',
                 preferredLocation: requirements.preferredLocation || '',
                 sqft: requirements.sqft ? String(requirements.sqft) : '',
@@ -250,84 +251,6 @@ export default function AddLead() {
         }
     };
 
-    // Date picker math helpers
-    const daysInMonth = (year: number, month: number) => new Date(year, month + 1, 0).getDate();
-    const firstWeekdayOfMonth = (year: number, month: number) => new Date(year, month, 1).getDay();
-
-    const handleMonthChange = (nav: 'prev' | 'next') => {
-        const nextMonth = new Date(calendarMonth);
-        nextMonth.setMonth(nextMonth.getMonth() + (nav === 'prev' ? -1 : 1));
-        setCalendarMonth(nextMonth);
-    };
-
-    const renderCalendar = () => {
-        const year = calendarMonth.getFullYear();
-        const month = calendarMonth.getMonth();
-        const totalDays = daysInMonth(year, month);
-        const startOffset = firstWeekdayOfMonth(year, month);
-
-        const weekDays = ['Su', 'Mo', 'Tu', 'We', 'Th', 'Fr', 'Sa'];
-        const cells = [];
-
-        const monthsStr = [
-            'January', 'February', 'March', 'April', 'May', 'June',
-            'July', 'August', 'September', 'October', 'November', 'December'
-        ];
-
-        for (let i = 0; i < startOffset; i++) {
-            cells.push(<View key={`empty-${i}`} style={styles.calendarDayEmpty} />);
-        }
-
-        for (let day = 1; day <= totalDays; day++) {
-            const dateStr = `${year}-${String(month + 1).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
-            const isSelected = form.followUpDate === dateStr;
-
-            cells.push(
-                <TouchableOpacity
-                    key={`day-${day}`}
-                    onPress={() => {
-                        setForm((prev) => ({ ...prev, followUpDate: dateStr }));
-                        setShowDatePicker(false);
-                    }}
-                    style={[
-                        styles.calendarDayBtn,
-                        isSelected && { backgroundColor: '#1b6ca8' },
-                    ]}
-                >
-                    <Text style={[styles.calendarDayText, { color: isSelected ? '#ffffff' : textColor }]}>
-                        {day}
-                    </Text>
-                </TouchableOpacity>
-            );
-        }
-
-        return (
-            <View style={[styles.calendarBox, { backgroundColor: cardBg, borderColor: borderCol }]}>
-                <View style={styles.calendarHeaderRow}>
-                    <TouchableOpacity onPress={() => handleMonthChange('prev')} style={styles.calendarNavBtn}>
-                        <ChevronLeft size={18} color={textColor} />
-                    </TouchableOpacity>
-                    <Text style={[styles.calendarHeaderTitle, { color: textColor }]}>
-                        {monthsStr[month]} {year}
-                    </Text>
-                    <TouchableOpacity onPress={() => handleMonthChange('next')} style={styles.calendarNavBtn}>
-                        <ChevronRight size={18} color={textColor} />
-                    </TouchableOpacity>
-                </View>
-
-                <View style={styles.weekHeaderRow}>
-                    {weekDays.map((w) => (
-                        <Text key={w} style={[styles.weekDayLabel, { color: subTextColor }]}>
-                            {w}
-                        </Text>
-                    ))}
-                </View>
-
-                <View style={styles.daysGrid}>{cells}</View>
-            </View>
-        );
-    };
-
     const handleSave = () => {
         // Validate required fields
         const required = [
@@ -361,6 +284,15 @@ export default function AddLead() {
             return;
         }
 
+        if (needsStageReason && !stageReason.trim()) {
+            Toast.show({
+                type: 'error',
+                text1: 'Validation Error',
+                text2: `Please enter a reason for the "${form.stage}" stage.`,
+            });
+            return;
+        }
+
         if (form.contact.replace(/[^0-9]/g, '').length !== 10) {
             Toast.show({
                 type: 'error',
@@ -370,14 +302,26 @@ export default function AddLead() {
             return;
         }
 
+        const scheduleUnchanged = savedSchedule?.date === form.followUpDate && savedSchedule?.time === form.followUpTime;
+        if (form.followUpDate && !scheduleUnchanged) {
+            const problem = scheduleError(form.followUpDate, form.followUpTime, {
+                allowPast: allowsPastSchedule(form.status, form.stage),
+            });
+            if (problem) {
+                Toast.show({ type: 'error', text1: 'Check the follow-up', text2: problem });
+                return;
+            }
+        }
+
         const payload: AddLeadPayload = {
             fullName: form.name.trim(),
             phone: form.contact.trim(),
             email: form.email.trim(),
             stage: form.stage,
+            stageReason: needsStageReason ? stageReason.trim() : undefined,
             status: form.status,
             source: form.source,
-            followUpDate: form.followUpDate ? `${form.followUpDate}T00:00:00` : undefined,
+            followUpDate: form.followUpDate ? toApiDateTime(form.followUpDate, form.followUpTime || '00:00') : undefined,
             rating: form.rating || undefined,
             preferredLocation: form.preferredLocation.trim(),
             sqft: form.sqft.trim(),
@@ -575,6 +519,23 @@ export default function AddLead() {
                                 </TouchableOpacity>
                             </View>
 
+                            {needsStageReason && (
+                                <View style={[styles.fieldWrap, { width: '100%' }]}>
+                                    <Text style={[styles.fieldLabel, { color: textColor }]}>
+                                        {`Reason for “${form.stage}”`}{renderAsterisk()}
+                                    </Text>
+                                    <TextInput
+                                        style={[styles.textInput, { backgroundColor: inputBg, color: textColor, borderColor: borderCol, height: 80, paddingTop: 10, textAlignVertical: 'top' }]}
+                                        placeholder="Why is this lead in this stage?"
+                                        placeholderTextColor={subTextColor}
+                                        multiline
+                                        maxLength={1000}
+                                        value={stageReason}
+                                        onChangeText={setStageReason}
+                                    />
+                                </View>
+                            )}
+
                             {/* Status */}
                             <View style={[styles.fieldWrap, isLargeScreen ? { width: '31.3%' } : { width: '100%' }]}>
                                 <Text style={[styles.fieldLabel, { color: textColor }]}>
@@ -610,17 +571,19 @@ export default function AddLead() {
                             {/* Follow Up Date */}
                             <View style={[styles.fieldWrap, isLargeScreen ? { width: '31.3%' } : { width: '100%' }]}>
                                 <Text style={[styles.fieldLabel, { color: textColor }]}>
-                                    Follow Up Date
+                                    Follow Up Date & Time (India time)
                                 </Text>
-                                <TouchableOpacity
-                                    onPress={() => setShowDatePicker(true)}
-                                    style={[styles.selectInput, { backgroundColor: inputBg, borderColor: borderCol }]}
-                                >
-                                    <Text style={[styles.selectText, { color: form.followUpDate ? textColor : subTextColor }]} numberOfLines={1}>
-                                        {form.followUpDate || 'Select date'}
-                                    </Text>
-                                    <CalendarDays size={16} color={subTextColor} />
-                                </TouchableOpacity>
+                                <DateTimeFields
+                                    date={form.followUpDate}
+                                    time={form.followUpTime}
+                                    minDate={allowsPastSchedule(form.status, form.stage) ? undefined : nowInCrm().date}
+                                    onChange={(followUpDate, followUpTime) => {
+                                        // A reminder needs a time: suggest one as soon as a date is picked
+                                        const suggested = suggestedSchedule();
+                                        const time = followUpTime || (followUpDate === suggested.date ? suggested.time : '10:00');
+                                        setForm((prev) => ({ ...prev, followUpDate, followUpTime: time }));
+                                    }}
+                                />
                             </View>
 
                             {/* Rating */}
@@ -922,16 +885,6 @@ export default function AddLead() {
                 </TouchableOpacity>
             </Modal>
 
-            {/* ── Custom DatePicker Calendar Modal ── */}
-            <Modal visible={showDatePicker} transparent animationType="fade">
-                <TouchableOpacity
-                    activeOpacity={1}
-                    onPress={() => setShowDatePicker(false)}
-                    style={styles.modalOverlay}
-                >
-                    {renderCalendar()}
-                </TouchableOpacity>
-            </Modal>
         </View>
     );
 }
@@ -1132,58 +1085,4 @@ const styles = StyleSheet.create({
         height: '100%',
     },
 
-    // Custom Calendar Modal
-    calendarBox: {
-        width: '92%',
-        maxWidth: 340,
-        alignSelf: 'center',
-        borderRadius: 12,
-        borderWidth: 1,
-        padding: 12,
-        elevation: 8,
-    },
-    calendarHeaderRow: {
-        flexDirection: 'row',
-        alignItems: 'center',
-        justifyContent: 'space-between',
-        marginBottom: 10,
-    },
-    calendarNavBtn: {
-        padding: 6,
-    },
-    calendarHeaderTitle: {
-        fontSize: 14,
-        fontWeight: '700',
-    },
-    weekHeaderRow: {
-        flexDirection: 'row',
-        justifyContent: 'space-between',
-        marginBottom: 6,
-    },
-    weekDayLabel: {
-        width: 38,
-        textAlign: 'center',
-        fontSize: 11,
-        fontWeight: '600',
-    },
-    daysGrid: {
-        flexDirection: 'row',
-        flexWrap: 'wrap',
-        rowGap: 6,
-    },
-    calendarDayBtn: {
-        width: 38,
-        height: 32,
-        justifyContent: 'center',
-        alignItems: 'center',
-        borderRadius: 4,
-    },
-    calendarDayText: {
-        fontSize: 12,
-        fontWeight: '500',
-    },
-    calendarDayEmpty: {
-        width: 38,
-        height: 32,
-    },
 });

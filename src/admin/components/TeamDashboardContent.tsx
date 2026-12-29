@@ -32,6 +32,13 @@ import { getAdminTheme } from '../../theme/adminTheme';
 import { useTeamDashboardQuery } from '../hooks/useDashboardQuery';
 import { useBottomNavSpacing } from '../../hooks/useBottomNavSpacing';
 import { useDashboardScrollHandler } from '../store/useHeaderScrollStore';
+import { useQueryClient } from '@tanstack/react-query';
+import {
+  AgentVisitsPanel,
+  ProjectVisitsPanel,
+  TeamPerformancePanel,
+  TopPerformersPanel,
+} from './team/TeamDashboardPanels';
 
 export default function TeamDashboardContent() {
   const router = useRouter();
@@ -40,9 +47,12 @@ export default function TeamDashboardContent() {
   const { bottomSpacing } = useBottomNavSpacing();
   const handleScroll = useDashboardScrollHandler();
 
-  const [search, setSearch] = useState('');
-
+  const queryClient = useQueryClient();
   const { data, isLoading, isRefetching, refetch } = useTeamDashboardQuery();
+  const onRefresh = () => {
+    refetch();
+    queryClient.invalidateQueries({ queryKey: ['dashboardTeamPeriod'] });
+  };
 
   const bgColor = adminTheme.primaryBg;
   const cardBg = adminTheme.cardBg;
@@ -76,19 +86,8 @@ export default function TeamDashboardContent() {
     totalTeamMembers = 0,
     newTeamMembers = 0,
     totalChannelPartners = 0,
-    teamPerformance = [],
     topPerformers = [],
   } = data || {};
-
-  const filteredTeam = teamPerformance.filter((item) => {
-    if (!search.trim()) return true;
-    const q = search.toLowerCase();
-    return (
-      item.username.toLowerCase().includes(q) ||
-      (item.role && item.role.toLowerCase().includes(q)) ||
-      (item.email && item.email.toLowerCase().includes(q))
-    );
-  });
 
   return (
     <ScrollView
@@ -100,7 +99,7 @@ export default function TeamDashboardContent() {
       refreshControl={
         <RefreshControl
           refreshing={isRefetching}
-          onRefresh={refetch}
+          onRefresh={onRefresh}
           colors={[brandColor]}
           tintColor={brandColor}
         />
@@ -225,171 +224,11 @@ export default function TeamDashboardContent() {
         </View>
       </View>
 
-      {/* ── 3. Top Performers Leaderboard Card ── */}
-      <View style={[styles.card, { backgroundColor: cardBg, borderColor: cardBorder, ...cardShadow }]}>
-        <View style={styles.cardHeaderRow}>
-          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
-            <View style={[styles.iconWrap, { backgroundColor: 'rgba(245,158,11,0.12)' }]}>
-              <Award size={16} color="#f59e0b" />
-            </View>
-            <View>
-              <Text style={[styles.cardHeaderTitle, { color: textColor }]}>Top Performers Leaderboard</Text>
-              <Text style={[styles.cardHeaderSub, { color: subTextColor }]}>Leading sales and conversion rates</Text>
-            </View>
-          </View>
-
-          <View style={[styles.pillBadge, { backgroundColor: isDark ? 'rgba(245,158,11,0.15)' : 'rgba(245,158,11,0.10)' }]}>
-            <Text style={[styles.pillBadgeText, { color: '#f59e0b' }]}>Top 5</Text>
-          </View>
-        </View>
-
-        {topPerformers.length === 0 ? (
-          <View style={styles.emptyBox}>
-            <Text style={[styles.emptyText, { color: subTextColor }]}>No performance activity logged yet</Text>
-          </View>
-        ) : (
-          <View style={{ gap: 10, marginTop: 10 }}>
-            {topPerformers.map((agent, index) => {
-              const conversionPct =
-                agent.leadsCount > 0 ? Math.round((agent.bookingsCount / agent.leadsCount) * 100) : 0;
-              const medal = index === 0 ? '🥇' : index === 1 ? '🥈' : index === 2 ? '🥉' : `#${index + 1}`;
-
-              return (
-                <View
-                  key={agent.userId || index}
-                  style={[
-                    styles.leaderboardItem,
-                    {
-                      backgroundColor: isDark ? '#141414' : '#f8fafc',
-                      borderColor: cardBorder,
-                    },
-                  ]}
-                >
-                  <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10, flex: 1 }}>
-                    <Text style={styles.medalText}>{medal}</Text>
-
-                    <View style={[styles.avatarBadge, { backgroundColor: 'rgba(16,185,129,0.15)' }]}>
-                      <Text style={[styles.avatarText, { color: brandColor }]}>
-                        {(agent.username || 'A').charAt(0).toUpperCase()}
-                      </Text>
-                    </View>
-
-                    <View style={{ flex: 1 }}>
-                      <Text style={[styles.itemTitle, { color: textColor }]} numberOfLines={1}>
-                        {agent.username}
-                      </Text>
-                      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, marginTop: 2 }}>
-                        <Text style={[styles.itemSubtitle, { color: subTextColor }]}>
-                          {agent.bookingsCount} Deals Won
-                        </Text>
-                        <Text style={{ fontSize: 10, color: subTextColor }}>•</Text>
-                        <Text style={[styles.itemSubtitle, { color: subTextColor }]}>
-                          {agent.leadsCount} Leads
-                        </Text>
-                      </View>
-                    </View>
-                  </View>
-
-                  <View style={{ alignItems: 'flex-end', minWidth: 64 }}>
-                    <Text style={{ fontSize: 13, fontWeight: '800', color: brandColor }}>
-                      {conversionPct}%
-                    </Text>
-                    <Text style={{ fontSize: 9, color: subTextColor, marginTop: 1 }}>
-                      Conversion
-                    </Text>
-                  </View>
-                </View>
-              );
-            })}
-          </View>
-        )}
-      </View>
-
-      {/* ── 4. Searchable Team Directory (Admin Style) ── */}
-      <View style={{ marginBottom: 24 }}>
-        <View style={styles.sectionHeaderRow}>
-          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
-            <View style={[styles.iconWrap, { backgroundColor: 'rgba(59,130,246,0.12)' }]}>
-              <Users size={16} color="#3b82f6" />
-            </View>
-            <Text style={[styles.sectionHeadingTitle, { color: textColor }]}>Team Directory</Text>
-          </View>
-
-          <Text style={{ fontSize: 11, fontWeight: '700', color: subTextColor }}>
-            {filteredTeam.length} Members
-          </Text>
-        </View>
-
-        {/* Live Search Input Box */}
-        <View style={[styles.searchBox, { backgroundColor: cardBg, borderColor: cardBorder, ...cardShadow }]}>
-          <Search size={15} color={subTextColor} />
-          <TextInput
-            placeholder="Search team members by name, role, email..."
-            placeholderTextColor={subTextColor}
-            value={search}
-            onChangeText={setSearch}
-            style={[styles.searchInput, { color: textColor }]}
-          />
-        </View>
-
-        {/* Members Cards List */}
-        <View style={{ gap: 10 }}>
-          {filteredTeam.length === 0 ? (
-            <View style={[styles.card, styles.emptyBox, { backgroundColor: cardBg, borderColor: cardBorder }]}>
-              <Text style={[styles.emptyText, { color: subTextColor }]}>No team members matching filter</Text>
-            </View>
-          ) : (
-            filteredTeam.map((item, index) => {
-              const roleColor =
-                item.role?.toLowerCase() === 'admin'
-                  ? '#ef4444'
-                  : item.role?.toLowerCase() === 'manager'
-                  ? '#3b82f6'
-                  : '#10b981';
-
-              return (
-                <View
-                  key={item.userId || index}
-                  style={[styles.itemCard, { backgroundColor: cardBg, borderColor: cardBorder, ...cardShadow }]}
-                >
-                  <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12, flex: 1 }}>
-                    <View style={[styles.avatarBadge, { backgroundColor: `${roleColor}15` }]}>
-                      <UserCheck size={16} color={roleColor} />
-                    </View>
-                    <View style={{ flex: 1 }}>
-                      <Text style={[styles.itemTitle, { color: textColor }]} numberOfLines={1}>
-                        {item.username}
-                      </Text>
-                      <Text style={[styles.itemSubtitle, { color: subTextColor }]} numberOfLines={1}>
-                        {item.email || 'No email registered'}
-                      </Text>
-                    </View>
-                  </View>
-
-                  <View style={{ alignItems: 'flex-end', marginLeft: 8 }}>
-                    <View
-                      style={[
-                        styles.itemStatusPill,
-                        {
-                          backgroundColor: `${roleColor}12`,
-                          borderColor: `${roleColor}25`,
-                        },
-                      ]}
-                    >
-                      <Text style={[styles.itemStatusPillText, { color: roleColor }]}>
-                        {item.role || 'Member'}
-                      </Text>
-                    </View>
-                    <Text style={[styles.itemDate, { color: subTextColor }]}>
-                      {item.bookingsCount} Deals • {item.leadsCount} Leads
-                    </Text>
-                  </View>
-                </View>
-              );
-            })
-          )}
-        </View>
-      </View>
+      {/* ── 3–6. Web team dashboard panels (070d3a0) ── */}
+      <TeamPerformancePanel />
+      <TopPerformersPanel performers={topPerformers} />
+      <AgentVisitsPanel />
+      <ProjectVisitsPanel />
     </ScrollView>
   );
 }
