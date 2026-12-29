@@ -982,7 +982,7 @@ export default function ExpensesScreen() {
                             />
 
                             {/* Date */}
-                            <Text style={[styles.formLabel, { color: theme.textPrimary, marginTop: 12 }]}>DATE *</Text>
+                            <Text style={[styles.formLabel, { color: theme.textPrimary, marginTop: 12 }]}>DATE</Text>
                             <DateField label="Expense date" value={formDate} onChange={setFormDate} style={[styles.formInput, { backgroundColor: theme.inputBg, borderColor: theme.border }]} />
                         </ScrollView>
 

@@ -260,9 +260,6 @@ export default function AddLead() {
             { key: 'stage', label: 'Stage' },
             { key: 'status', label: 'Status' },
             { key: 'source', label: 'Source' },
-            { key: 'preferredLocation', label: 'Preferred Location' },
-            { key: 'sqft', label: 'Sqft' },
-            { key: 'facing', label: 'Facing' },
             { key: 'assignedToAgentId', label: 'Executive' },
         ];
 
@@ -613,7 +610,7 @@ export default function AddLead() {
                             {/* Preferred Location */}
                             <View style={[styles.fieldWrap, isLargeScreen ? { width: '31.3%' } : { width: '100%' }]}>
                                 <Text style={[styles.fieldLabel, { color: textColor }]}>
-                                    Preferred Location{renderAsterisk()}
+                                    Preferred Location
                                 </Text>
                                 <TextInput
                                     style={[styles.textInput, { backgroundColor: inputBg, color: textColor, borderColor: borderCol }]}
@@ -627,7 +624,7 @@ export default function AddLead() {
                             {/* Sqft */}
                             <View style={[styles.fieldWrap, isLargeScreen ? { width: '31.3%' } : { width: '100%' }]}>
                                 <Text style={[styles.fieldLabel, { color: textColor }]}>
-                                    Sqft{renderAsterisk()}
+                                    Sqft
                                 </Text>
                                 <TextInput
                                     style={[styles.textInput, { backgroundColor: inputBg, color: textColor, borderColor: borderCol }]}
@@ -642,7 +639,7 @@ export default function AddLead() {
                             {/* Facing */}
                             <View style={[styles.fieldWrap, isLargeScreen ? { width: '31.3%' } : { width: '100%' }]}>
                                 <Text style={[styles.fieldLabel, { color: textColor }]}>
-                                    Facing{renderAsterisk()}
+                                    Facing
                                 </Text>
                                 <TouchableOpacity
                                     onPress={() => openSelector('Select Facing', options.facings, 'facing')}

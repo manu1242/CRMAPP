@@ -326,7 +326,7 @@ export default function LeadCard({
                 disabled={!onProjectPress || selectable}
                 onPress={(e) => {
                   e.stopPropagation();
-                  onProjectPress?.(lead.interestedProject!);
+                  onProjectPress?.(lead.interestedProjectFilter || lead.interestedProject!);
                 }}
                 accessibilityLabel={`Filter leads by project ${lead.interestedProject}`}
                 hitSlop={6}

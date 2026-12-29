@@ -30,6 +30,27 @@ export const useInvoiceDetail = (invoiceId: number) => {
 };
 
 /**
+ * Hook to fetch the GST percent from the settings
+ */
+export const useInvoiceTaxRate = () => {
+  return useQuery({ queryKey: ["invoice-tax-rate"], queryFn: service.getInvoiceTaxRate, staleTime: 0 });
+};
+
+/**
+ * Hook to fetch a booking's instalments that have no invoice yet. Never from the cache: another
+ * invoice may have used one since.
+ */
+export const useBookingMilestones = (bookingId: number | null) => {
+  return useQuery({
+    queryKey: ["invoice-milestones", bookingId],
+    queryFn: () => service.getBookingMilestones(bookingId!),
+    enabled: !!bookingId,
+    staleTime: 0,
+    gcTime: 0,
+  });
+};
+
+/**
  * Hook to delete an invoice by ID
  */
 export const useDeleteInvoice = () => {

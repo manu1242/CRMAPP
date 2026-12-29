@@ -24,7 +24,10 @@ import { nowInCrm } from '../../../../utils/crmDateTime';
 import Toast from 'react-native-toast-message';
 import { useTheme } from '../../../../contexts/ThemeContext';
 import { getAdminTheme } from '../../../../theme/adminTheme';
-import { useGenerateInvoice } from '../../../../admin/hooks/useInvoices';
+import { taxOn, taxRateOptions } from '../../../../utils/invoiceTax';
+import { useBookingMilestones, useGenerateInvoice, useInvoiceTaxRate } from '../../../../admin/hooks/useInvoices';
+import { FormSelect } from '../../../../admin/components/FormSelect';
+import { BookingMilestone } from '../../../../admin/models/InvoiceTypes';
 import { useBookings } from '../../../../admin/hooks/useBookings';
 import { BookingItem } from '../../../../admin/models/BookingTypes';
 import { savedToast } from '../../../../utils/emailOutcome';
@@ -109,7 +112,11 @@ export default function GenerateInvoiceScreen() {
         return d.toISOString().split('T')[0];
     });
     const [customAmount, setCustomAmount] = useState('0.00');
-    const [taxAmount] = useState('0');
+    // Starts at the GST rate from the settings, like the web form. Unknown (not loaded) = the server applies it.
+    const { data: gstRate } = useInvoiceTaxRate();
+    const [chosenRate, setChosenRate] = useState<string | null>(null);
+    const [isTaxOpen, setTaxOpen] = useState(false);
+    const taxRate = chosenRate !== null ? Number(chosenRate) : gstRate;
     const [status, setStatus] = useState('Generated');
     const [notes, setNotes] = useState('');
 
@@ -121,15 +128,37 @@ export default function GenerateInvoiceScreen() {
 
     const generateInvoiceMutation = useGenerateInvoice();
 
+    // Web Invoices/Create: a full-payment booking gets one invoice, any other one invoice per milestone
+    const isFullPayment = /^full ?payment$/i.test(selectedBooking?.paymentType ?? '');
+    const [milestone, setMilestone] = useState<BookingMilestone | null>(null);
+    const [isMilestoneOpen, setMilestoneOpen] = useState(false);
+    const milestonesQuery = useBookingMilestones(selectedBooking && !isFullPayment ? selectedBooking.bookingId : null);
+    const milestones = milestonesQuery.data ?? [];
+
     const handleBookingSelect = (booking: BookingItem) => {
         setSelectedBooking(booking);
-        setCustomAmount(booking.totalAmount.toString());
+        setMilestone(null);
+        setMilestoneOpen(false);
+        setCustomAmount(/^full ?payment$/i.test(booking.paymentType ?? '') ? booking.totalAmount.toString() : '');
         setBookingOpen(false);
+    };
+
+    const handleMilestoneSelect = (id: string) => {
+        const chosen = milestones.find((m) => String(m.installmentId) === id);
+        if (!chosen) return;
+        setMilestone(chosen);
+        setCustomAmount(chosen.amount.toString());
+        setDueDate(chosen.dueDate.slice(0, 10));
+        setMilestoneOpen(false);
     };
 
     const handleSubmit = () => {
         if (!selectedBooking) {
             Toast.show({ type: 'error', text1: 'Validation Error', text2: 'Please select a Booking.' });
+            return;
+        }
+        if (!isFullPayment && !milestone) {
+            Toast.show({ type: 'error', text1: 'Validation Error', text2: 'Please select a Milestone Installment.' });
             return;
         }
         if (!invoiceDate) {
@@ -148,9 +177,9 @@ export default function GenerateInvoiceScreen() {
 
         const payload: any = {
             bookingId: selectedBooking.bookingId,
+            installmentId: milestone?.installmentId ?? null,
             amount: amt,
-            taxAmount: parseFloat(taxAmount) || 0,
-            totalAmount: amt + (parseFloat(taxAmount) || 0),
+            taxRate,
             invoiceDate: `${invoiceDate}T00:00:00Z`,
             dueDate: `${dueDate}T00:00:00Z`,
             status,
@@ -184,7 +213,9 @@ export default function GenerateInvoiceScreen() {
         });
     };
 
-    const totalAmountCalc = (parseFloat(customAmount) || 0) + (parseFloat(taxAmount) || 0);
+    const amountValue = parseFloat(customAmount) || 0;
+    const taxAmount = taxOn(amountValue, taxRate ?? 0);
+    const totalAmountCalc = amountValue + taxAmount;
 
     return (
         <KeyboardAvoidingView
@@ -230,6 +261,27 @@ export default function GenerateInvoiceScreen() {
                             onSelect={handleBookingSelect}
                             theme={theme}
                         />
+                        {selectedBooking && !isFullPayment && (
+                            <FormSelect
+                                label="Milestone Installment"
+                                required
+                                value={milestone ? String(milestone.installmentId) : ''}
+                                options={milestones.map((m) => ({
+                                    value: String(m.installmentId),
+                                    label: `${m.milestoneName} - ₹${m.amount.toLocaleString('en-IN')} (${m.status})`,
+                                }))}
+                                placeholder={milestonesQuery.isFetching ? 'Loading milestones...' : 'Select milestone'}
+                                open={isMilestoneOpen && milestones.length > 0}
+                                onToggle={() => {
+                                    if (milestonesQuery.isError) void milestonesQuery.refetch();
+                                    setMilestoneOpen(!isMilestoneOpen);
+                                }}
+                                onChange={handleMilestoneSelect}
+                                error={milestonesQuery.isError ? 'Could not load the milestones. Tap to try again.'
+                                    : milestonesQuery.isSuccess && milestones.length === 0 ? 'No pending milestones available for this booking.'
+                                        : undefined}
+                            />
+                        )}
                     </View>
 
                     {/* ── Invoice Details ─────────────────────────────── */}
@@ -254,10 +306,22 @@ export default function GenerateInvoiceScreen() {
                                 </Text>
                                 <View style={[styles.inputRow, { backgroundColor: theme.inputBg, borderColor: theme.border }]}>
                                     <Text style={{ color: theme.textPrimary, fontSize: 13, marginRight: 4 }}>₹</Text>
-                                    <TextInput style={[styles.textInput, { color: theme.textPrimary }]} placeholder="0.00" placeholderTextColor={theme.textMuted} keyboardType="numeric" value={customAmount} onChangeText={setCustomAmount} />
+                                    <TextInput style={[styles.textInput, { color: theme.textPrimary }]} placeholder="0.00" placeholderTextColor={theme.textMuted} keyboardType="numeric" editable={!milestone} value={customAmount} onChangeText={setCustomAmount} />
                                 </View>
                             </View>
                         </View>
+
+                        <FormSelect
+                            label="Tax %"
+                            value={taxRate === undefined ? '' : String(taxRate)}
+                            options={taxRateOptions(gstRate)}
+                            placeholder="GST rate from settings"
+                            open={isTaxOpen}
+                            onToggle={() => setTaxOpen(!isTaxOpen)}
+                            onChange={(value) => { setChosenRate(value); setTaxOpen(false); }}
+                            hint={taxRate === undefined ? 'GST will be added when the invoice is saved.'
+                                : `Tax amount: ₹${taxAmount.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`}
+                        />
 
                         {/* Due Date & Total row */}
                         <View style={{ flexDirection: 'row', gap: 12 }}>
@@ -271,7 +335,7 @@ export default function GenerateInvoiceScreen() {
                                 <Text style={[styles.inputLabel, { color: theme.textSecondary }]}>Total Amount</Text>
                                 <View style={[styles.inputRow, { backgroundColor: '#fef3c7', borderColor: '#f59e0b' }]}>
                                     <Text style={{ color: '#d97706', fontSize: 13, fontWeight: '700', marginRight: 4 }}>₹</Text>
-                                    <TextInput style={[styles.textInput, { color: '#d97706', fontWeight: '700' }]} value={String(totalAmountCalc)} editable={false} />
+                                    <TextInput style={[styles.textInput, { color: '#d97706', fontWeight: '700' }]} value={taxRate === undefined ? `${amountValue.toFixed(2)} + GST` : totalAmountCalc.toFixed(2)} editable={false} />
                                 </View>
                             </View>
                         </View>

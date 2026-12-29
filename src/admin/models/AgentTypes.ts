@@ -13,6 +13,10 @@ export interface AgentDocument {
 export interface Agent {
   agentId: number;
   fullName: string;
+  username?: string | null;
+  roleName?: string;
+  /** Roles the edit form may choose from (agent details only). */
+  roleOptions?: string[];
   email: string;
   phone: string;
   address: string;

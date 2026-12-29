@@ -15,6 +15,7 @@ import { useTheme } from '../../../../contexts/ThemeContext';
 import { getAdminTheme } from '../../../../theme/adminTheme';
 import {
   Mail,
+  Server,
   Lock,
   Send,
   Save,
@@ -67,6 +68,10 @@ export default function EmailConfigScreen() {
   const [smtpForm, setSmtpForm] = useState<SaveSmtpPayload>({
     email: '',
     password: '',
+    notificationEmail: '',
+    smtpHost: 'smtp.gmail.com',
+    smtpPort: 587,
+    enableSsl: true,
   });
 
   // Test Email Modal
@@ -81,7 +86,11 @@ export default function EmailConfigScreen() {
         setIsConfigured(!!res.isConfigured);
         setSmtpForm({
           email: res.email || '',
-          password: res.password || '',
+          password: '',
+          notificationEmail: res.notificationEmail || '',
+          smtpHost: res.smtpHost || 'smtp.gmail.com',
+          smtpPort: res.smtpPort || 587,
+          enableSsl: res.enableSsl ?? true,
         });
       }
     } catch (err: any) {
@@ -96,11 +105,19 @@ export default function EmailConfigScreen() {
   }, []);
 
   const handleSaveSmtp = async () => {
-    if (!smtpForm.email || !smtpForm.password) {
+    const missing = [
+      ['Sender Email', smtpForm.email.trim()],
+      ['Notification Email', smtpForm.notificationEmail.trim()],
+      ['SMTP Host', smtpForm.smtpHost.trim()],
+      ['SMTP Port', smtpForm.smtpPort >= 1 && smtpForm.smtpPort <= 65535],
+      // Blank keeps the saved password, as on the web
+      ['App Password', isConfigured || smtpForm.password],
+    ].filter(([, value]) => !value).map(([label]) => label);
+    if (missing.length > 0) {
       Toast.show({
         type: 'error',
         text1: 'Validation Error',
-        text2: 'Email address and App Password are required.',
+        text2: `Required: ${missing.join(', ')}`,
       });
       return;
     }
@@ -115,6 +132,7 @@ export default function EmailConfigScreen() {
           text2: res.message || 'Email configuration saved successfully!',
         });
         setIsConfigured(true);
+        setSmtpForm((prev) => ({ ...prev, password: '' }));
       } else {
         Toast.show({
           type: 'error',
@@ -308,10 +326,103 @@ export default function EmailConfigScreen() {
                 </View>
               </View>
 
+              {/* Notification Email */}
+              <View>
+                <Text style={{ fontSize: 12, fontWeight: '600', color: subTextColor, marginBottom: 4 }}>
+                  Notification Email *
+                </Text>
+                <View
+                  style={{
+                    height: 42,
+                    borderRadius: 8,
+                    borderWidth: 1,
+                    borderColor: borderCol,
+                    paddingHorizontal: 12,
+                    backgroundColor: bgColor,
+                    flexDirection: 'row',
+                    alignItems: 'center',
+                    gap: 8,
+                  }}
+                >
+                  <Mail size={16} color={subTextColor} />
+                  <TextInput
+                    style={{ flex: 1, color: textColor, fontSize: 13 }}
+                    keyboardType="email-address"
+                    autoCapitalize="none"
+                    placeholder="e.g. alerts@company.com"
+                    placeholderTextColor={subTextColor}
+                    value={smtpForm.notificationEmail}
+                    onChangeText={(val) => setSmtpForm({ ...smtpForm, notificationEmail: val })}
+                  />
+                </View>
+              </View>
+
+              {/* SMTP Host */}
+              <View>
+                <Text style={{ fontSize: 12, fontWeight: '600', color: subTextColor, marginBottom: 4 }}>
+                  SMTP Host *
+                </Text>
+                <View
+                  style={{
+                    height: 42,
+                    borderRadius: 8,
+                    borderWidth: 1,
+                    borderColor: borderCol,
+                    paddingHorizontal: 12,
+                    backgroundColor: bgColor,
+                    flexDirection: 'row',
+                    alignItems: 'center',
+                    gap: 8,
+                  }}
+                >
+                  <Server size={16} color={subTextColor} />
+                  <TextInput
+                    style={{ flex: 1, color: textColor, fontSize: 13 }}
+                    autoCorrect={false}
+                    autoCapitalize="none"
+                    placeholder="e.g. smtp.gmail.com"
+                    placeholderTextColor={subTextColor}
+                    value={smtpForm.smtpHost}
+                    onChangeText={(val) => setSmtpForm({ ...smtpForm, smtpHost: val })}
+                  />
+                </View>
+              </View>
+
+              {/* SMTP Port */}
+              <View>
+                <Text style={{ fontSize: 12, fontWeight: '600', color: subTextColor, marginBottom: 4 }}>
+                  SMTP Port *
+                </Text>
+                <View
+                  style={{
+                    height: 42,
+                    borderRadius: 8,
+                    borderWidth: 1,
+                    borderColor: borderCol,
+                    paddingHorizontal: 12,
+                    backgroundColor: bgColor,
+                    flexDirection: 'row',
+                    alignItems: 'center',
+                    gap: 8,
+                  }}
+                >
+                  <Server size={16} color={subTextColor} />
+                  <TextInput
+                    style={{ flex: 1, color: textColor, fontSize: 13 }}
+                    keyboardType="number-pad"
+                    autoCapitalize="none"
+                    placeholder="e.g. 587"
+                    placeholderTextColor={subTextColor}
+                    value={smtpForm.smtpPort ? String(smtpForm.smtpPort) : ''}
+                    onChangeText={(val) => setSmtpForm({ ...smtpForm, smtpPort: parseInt(val, 10) || 0 })}
+                  />
+                </View>
+              </View>
+
               {/* App Password */}
               <View>
                 <Text style={{ fontSize: 12, fontWeight: '600', color: subTextColor, marginBottom: 4 }}>
-                  App Password / SMTP Password *
+                  App Password / SMTP Password{isConfigured ? '' : ' *'}
                 </Text>
                 <View
                   style={{
@@ -329,7 +440,7 @@ export default function EmailConfigScreen() {
                   <Lock size={16} color={subTextColor} />
                   <PasswordInput
                     style={{ flex: 1, color: textColor, fontSize: 13 }}
-                    placeholder="Enter email app password"
+                    placeholder={isConfigured ? 'Leave blank to keep the current password' : 'Enter email app password'}
                     placeholderTextColor={subTextColor}
                     value={smtpForm.password}
                     onChangeText={(val) => setSmtpForm({ ...smtpForm, password: val })}

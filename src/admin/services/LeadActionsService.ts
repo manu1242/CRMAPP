@@ -72,7 +72,7 @@ function exportQuery(
     to: params.to,
     quick: params.quick,
     sortDir: params.sortDir,
-    projects: params.projects,
+    projects: params.projectFilters?.join(','),
     selectedIds: selectedIds.length ? selectedIds.join(',') : undefined,
     // Web 070d3a0 "Export all"
     all: all ? 'true' : undefined,

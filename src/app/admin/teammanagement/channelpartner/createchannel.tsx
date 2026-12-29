@@ -154,7 +154,8 @@ export default function CreateChannelPartnerScreen() {
       return;
     }
 
-    const commPercent = parseFloat(form.commissionPercentage);
+    // Optional on the web form too, which saves 5% when it is left blank
+    const commPercent = form.commissionPercentage.trim() ? parseFloat(form.commissionPercentage) : 5;
     if (isNaN(commPercent) || commPercent < 0 || commPercent > 100) {
       Alert.alert('Validation Error', 'Commission percentage must be between 0 and 100.');
       return;
@@ -386,7 +387,7 @@ export default function CreateChannelPartnerScreen() {
 
           {/* Commission Percentage */}
           <View style={{ gap: 6 }}>
-            <Text style={{ fontSize: 11, fontWeight: '600', color: subTextColor }}>Commission Percentage (%) *</Text>
+            <Text style={{ fontSize: 11, fontWeight: '600', color: subTextColor }}>Commission Percentage (%)</Text>
             <TextInput
               style={{ height: 42, borderRadius: 10, borderWidth: 1, borderColor: borderCol, paddingHorizontal: 12, color: textColor, backgroundColor: inputBg, fontSize: 13 }}
               placeholder="e.g. 5.0"

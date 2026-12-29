@@ -14,6 +14,7 @@ import {
 import { useRouter, useLocalSearchParams } from 'expo-router';
 import { useTheme } from '../../../contexts/ThemeContext';
 import { getAdminTheme } from '../../../theme/adminTheme';
+import { FormSelect } from '../../../admin/components/FormSelect';
 import { AgentsService } from '../../../admin/services/Agentservice';
 import { useAgents, useAgent, useAgentDropdowns, useOnboardAgent, useUpdateAgent } from '../../../admin/hooks/useAgents';
 import * as ImagePicker from 'expo-image-picker';
@@ -59,6 +60,8 @@ export default function CreateAgentScreen() {
   // Form States
   const [form, setForm] = useState({
     fullName: '',
+    username: '',
+    roleName: 'Agent',
     email: '',
     phone: '',
     address: '',
@@ -74,6 +77,7 @@ export default function CreateAgentScreen() {
   const { data: dropdownData, isLoading: loadingDropdowns } = useAgentDropdowns();
   const agentTypes = dropdownData?.data?.agentTypes || ['Salary', 'Hybrid', 'Commission'];
   const commissionRules = dropdownData?.data?.commissionRules || ['None (0% of sale)'];
+  const [roleOpen, setRoleOpen] = useState(false);
 
   // Web parity: AgentController.CheckCanOnboard — block onboarding when plan/subscription limits are reached
   useEffect(() => {
@@ -101,6 +105,8 @@ export default function CreateAgentScreen() {
     if (isEdit && agentData) {
       setForm({
         fullName: agentData.fullName || '',
+        username: agentData.username || agentData.fullName || '',
+        roleName: agentData.roleName || 'Agent',
         email: agentData.email || '',
         phone: agentData.phone || '',
         address: agentData.address || '',
@@ -242,10 +248,18 @@ export default function CreateAgentScreen() {
     );
   };
 
+  // Web Agent/List: Salary is required for Salary and Hybrid, Commission for Commission and Hybrid
+  const needsSalary = form.agentType === 'Salary' || form.agentType === 'Hybrid';
+  const needsCommission = form.agentType === 'Commission' || form.agentType === 'Hybrid';
+
   const handleSubmit = async () => {
     // Form Validations
     if (!form.fullName.trim()) {
       Alert.alert('Validation Error', 'Please enter the agent\'s full name.');
+      return;
+    }
+    if (!form.username.trim()) {
+      Alert.alert('Validation Error', 'Please enter the login username.');
       return;
     }
     if (!form.email.trim() || !form.email.includes('@')) {
@@ -255,6 +269,14 @@ export default function CreateAgentScreen() {
     const cleanPhone = form.phone.replace(/[^0-9]/g, '');
     if (cleanPhone.length !== 10) {
       Alert.alert('Validation Error', 'Phone number must be exactly 10 digits.');
+      return;
+    }
+    if (needsSalary && !(form.salary.trim() && parseFloat(form.salary) >= 0)) {
+      Alert.alert('Validation Error', 'Please enter the salary.');
+      return;
+    }
+    if (needsCommission && !form.commissionRules) {
+      Alert.alert('Validation Error', 'Please select the commission.');
       return;
     }
 
@@ -277,6 +299,8 @@ export default function CreateAgentScreen() {
       // 1. JSON Payload Model
       const payload: any = {
         fullName: form.fullName.trim(),
+        username: form.username.trim(),
+        roleName: isEdit && form.roleName !== agentData?.roleName ? form.roleName : undefined,
         email: form.email.trim(),
         phone: cleanPhone,
         address: form.address.trim(),
@@ -288,6 +312,8 @@ export default function CreateAgentScreen() {
       // 2. FormData Model (Single key format matching C# AgentOnboardRequest / AgentUpdateRequest)
       const formData = new FormData();
       formData.append('FullName', form.fullName.trim());
+      formData.append('Username', form.username.trim());
+      if (isEdit && form.roleName !== agentData?.roleName) formData.append('RoleName', form.roleName);
       formData.append('Email', form.email.trim());
       formData.append('Phone', cleanPhone);
       if (form.address.trim()) {
@@ -473,6 +499,44 @@ export default function CreateAgentScreen() {
             />
           </View>
 
+          {/* Username */}
+          <View style={{ gap: 4 }}>
+            <Text style={{ fontSize: 11, fontWeight: '600', color: subTextColor }}>USERNAME *</Text>
+            <TextInput
+              style={{
+                height: 44,
+                borderRadius: 10,
+                borderWidth: 1,
+                borderColor: borderCol,
+                paddingHorizontal: 12,
+                color: textColor,
+                fontSize: 13,
+                backgroundColor: inputBg
+              }}
+              placeholder="Login username"
+              placeholderTextColor={subTextColor}
+              autoCapitalize="none"
+              autoCorrect={false}
+              maxLength={256}
+              value={form.username}
+              onChangeText={(val) => setForm({ ...form, username: val })}
+            />
+          </View>
+
+          {/* Role: as on the web, a new agent is always "Agent" and the edit form can change it */}
+          <FormSelect
+            label="ROLE NAME"
+            required
+            value={form.roleName}
+            options={[...new Set(isEdit ? [form.roleName, ...(agentData?.roleOptions || dropdownData?.data?.roles || [])] : ['Agent'])]
+              .map((role) => ({ value: role, label: role }))}
+            placeholder="Select a role name"
+            open={roleOpen}
+            onToggle={() => setRoleOpen(!roleOpen)}
+            onChange={(roleName) => { setForm({ ...form, roleName }); setRoleOpen(false); }}
+            hint={isEdit ? undefined : 'You can change the role after adding the agent.'}
+          />
+
           {/* Email */}
           <View style={{ gap: 4 }}>
             <Text style={{ fontSize: 11, fontWeight: '600', color: subTextColor }}>EMAIL ADDRESS *</Text>
@@ -592,7 +656,7 @@ export default function CreateAgentScreen() {
 
           {/* Commission Rules dropdown */}
           <View style={{ gap: 4 }}>
-            <Text style={{ fontSize: 11, fontWeight: '600', color: subTextColor }}>COMMISSION RULES *</Text>
+            <Text style={{ fontSize: 11, fontWeight: '600', color: subTextColor }}>COMMISSION RULES{needsCommission ? ' *' : ''}</Text>
             {loadingDropdowns ? (
               <ActivityIndicator size="small" color={brandColor} style={{ alignSelf: 'flex-start' }} />
             ) : (

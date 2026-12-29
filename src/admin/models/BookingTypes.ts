@@ -66,6 +66,11 @@ export interface BookingCreateData {
   quotationId: number;
   bookingAmount: number;
   paymentType: string;
+  /** EMI only, in months. */
+  emiTenure?: number;
+  /** EMI only, percent per year. */
+  emiInterestRate?: number;
+  emiFirstDueDate?: string;
   agreementDate?: string | null;
   possessionDate?: string | null;
   notes?: string | null;

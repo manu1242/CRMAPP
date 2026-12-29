@@ -9,6 +9,7 @@ export interface UserProfileData {
   phone: string;
   firstName?: string;
   lastName?: string;
+  location?: string;
   address?: string;
   city?: string;
   state?: string;
@@ -28,6 +29,7 @@ export interface EditProfilePayload {
   lastName: string;
   email: string;
   phoneNumber?: string;
+  location?: string;
   address?: string;
   city?: string;
   state?: string;

@@ -71,6 +71,11 @@ export default function CreateUser() {
             return;
         }
 
+        if (!form.role) {
+            Toast.show({ type: 'error', text1: 'Validation Error', text2: 'User Role is required.' });
+            return;
+        }
+
         if (form.password.trim().length < 6) {
             Toast.show({
                 type: 'error',
@@ -251,7 +256,7 @@ export default function CreateUser() {
 
                     {/* Role Selection */}
                     <View style={{ gap: 6 }}>
-                        <Text style={{ fontSize: 11, fontWeight: '700', color: subTextColor }}>USER ROLE</Text>
+                        <Text style={{ fontSize: 11, fontWeight: '700', color: subTextColor }}>USER ROLE *</Text>
                         <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
                             {availableRoles.map((r) => {
                                 const selected = form.role === r;

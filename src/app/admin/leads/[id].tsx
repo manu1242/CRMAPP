@@ -1,4 +1,3 @@
-import { useLeadFormOptionsQuery } from '../../../admin/hooks/useLeadsQuery';
 import { useShallow } from 'zustand/react/shallow';
 import React, { useEffect, useState } from 'react';
 import {
@@ -82,8 +81,11 @@ import { useQuery } from '@tanstack/react-query';
 import { useAuthStore } from '../../../auth/store/authStore';
 import { LeadActionsService } from '../../../admin/services/LeadActionsService';
 import LeadPhonesCard from '../../../admin/components/LeadPhonesCard';
-import { DateTimeFields } from '../../../components/DateTimeField';
-import { allowsPastSchedule, isClosedStatus, nowInCrm, scheduleError, splitDateTime, suggestedSchedule, toApiDateTime, formatTimeValue } from '../../../utils/crmDateTime';
+import { DateField, TimeField } from '../../../components/DateTimeField';
+import { FormError, FormLabel, FormSelect } from '../../../admin/components/FormSelect';
+import { FollowUpErrors, followUpErrors, followUpRatingOptions, followUpStageOptions, followUpStatusOptions } from '../../../utils/followUpForm';
+import { PropertyService } from '../../../admin/services/PropertyService';
+import { allowsPastSchedule, isClosedStatus, nowInCrm, scheduleError, splitDateTime, toApiDateTime, formatTimeValue } from '../../../utils/crmDateTime';
 import { CallOutcomeSheet, RegistrationSheet } from '../../../admin/components/LeadListSheets';
 
 function openFileUrl(path: string | null | undefined) {
@@ -360,72 +362,30 @@ export default function LeadDetailsScreen() {
 
   // Follow-up / Site Visit Modal State
   const [isModalOpen, setIsModalOpen] = useState(false);
-  const [modalType, setModalType] = useState<'followup' | 'sitevisit'>('followup');
   const [editingFollowUpId, setEditingFollowUpId] = useState<number | null>(null);
-  const [formStage, setFormStage] = useState('Site Visit Requested');
-  const [formStatus, setFormStatus] = useState('Scheduled');
+  const [formStage, setFormStage] = useState('');
+  const [formStatus, setFormStatus] = useState('');
   const [formDate, setFormDate] = useState(''); // yyyy-MM-dd
   const [formTime, setFormTime] = useState(''); // HH:mm
   const [savedSchedule, setSavedSchedule] = useState<{ date: string; time: string } | undefined>();
   const [formComments, setFormComments] = useState('');
-  const [formRating, setFormRating] = useState('5');
-  const [formInterest, setFormInterest] = useState('Interested');
+  const [formRating, setFormRating] = useState('');
+  const [formPropertyId, setFormPropertyId] = useState('');
+  const [formErrors, setFormErrors] = useState<FollowUpErrors>({});
+  const [savedFollowUp, setSavedFollowUp] = useState<any>(null);
+  const [openSelect, setOpenSelect] = useState<'stage' | 'status' | 'project' | 'rating' | null>(null);
   const [isSubmittingForm, setIsSubmittingForm] = useState(false);
 
-  // Dropdown States
-  const [formOptions, setFormOptions] = useState<any>(null);
-  const [stageSelectOpen, setStageSelectOpen] = useState(false);
-  const [statusSelectOpen, setStatusSelectOpen] = useState(false);
-  const [ratingSelectOpen, setRatingSelectOpen] = useState(false);
-  const [interestSelectOpen, setInterestSelectOpen] = useState(false);
-
-  const fallbackOptions = {
-    stages: [
-      { value: "New", label: "New" },
-      { value: "Office Meeting", label: "Office Meeting" },
-      { value: "Site Visit Requested", label: "Site Visit Requested" },
-      { value: "Site Visit Done", label: "Site Visit Done" },
-      { value: "Quotation", label: "Quotation" },
-      { value: "Quotation Sent", label: "Quotation Sent" },
-      { value: "Negotiation", label: "Negotiation" },
-      { value: "Booked", label: "Booked" }
-    ],
-    statuses: [
-      { value: "Active", label: "Active" },
-      { value: "Inactive", label: "Inactive" },
-      { value: "Hot", label: "Hot" },
-      { value: "Warm", label: "Warm" },
-      { value: "Cold", label: "Cold" }
-    ],
-    followUpStatuses: [
-      { value: "Scheduled", label: "Scheduled" },
-      { value: "Completed", label: "Completed" },
-      { value: "Cancelled", label: "Cancelled" },
-      { value: "Rescheduled", label: "Rescheduled" }
-    ],
-    ratings: [
-      { value: "1", label: "1 Star" },
-      { value: "2", label: "2 Stars" },
-      { value: "3", label: "3 Stars" },
-      { value: "4", label: "4 Stars" },
-      { value: "5", label: "5 Stars" }
-    ],
-    sources: [
-      { value: "Website", label: "Website" },
-      { value: "Referral", label: "Referral" },
-      { value: "Walk-in", label: "Walk-in" },
-      { value: "Social Media", label: "Social Media" },
-      { value: "Advertisement", label: "Advertisement" },
-      { value: "Other", label: "Other" }
-    ],
-    interestStatuses: [
-      { value: "Interested", label: "Interested" },
-      { value: "Not Interested", label: "Not Interested" },
-      { value: "Need More Info", label: "Need More Info" }
-    ]
-  };
-
-  const options = formOptions || fallbackOptions;
+  // Projects for the follow-up form, loaded when it opens
+  const currentUserId = useAuthStore((s) => s.user?.userId);
+  const projectsQuery = useQuery({
+    queryKey: ['follow-up-projects', currentUserId],
+    queryFn: async () => (await PropertyService.getPropertiesList()).properties
+      .map((p) => ({ value: String(p.propertyId), label: p.propertyName || `Project #${p.propertyId}` }))
+      .sort((a, b) => a.label.localeCompare(b.label)),
+    enabled: isModalOpen,
+    staleTime: 5 * 60 * 1000,
+  });
 
   // Status dropdown state
   const [statusDropdownOpen, setStatusDropdownOpen] = useState(false);
@@ -563,10 +523,6 @@ export default function LeadDetailsScreen() {
   }, [leadId]);
 
   // Static dropdown options — cached for 30 min (was re-downloaded every time a lead was opened)
-  const { data: formOptionsRes } = useLeadFormOptionsQuery();
-  useEffect(() => {
-    if (formOptionsRes?.success && formOptionsRes.data) setFormOptions(formOptionsRes.data);
-  }, [formOptionsRes]);
 
   const onRefresh = async () => {
     if (!leadId) return;
@@ -710,71 +666,50 @@ export default function LeadDetailsScreen() {
     }
   };
 
-  const openScheduleModal = (type: 'followup' | 'sitevisit') => {
-    setModalType(type);
-    setEditingFollowUpId(null);
-    setFormStage(type === 'sitevisit' ? 'Site Visit Requested' : 'Office Meeting');
-    setFormStatus('Scheduled');
-    const next = suggestedSchedule();
-    setFormDate(next.date);
-    setFormTime(next.time);
-    setSavedSchedule(undefined);
-    setFormComments('');
-    setFormRating('5');
-    setFormInterest('Interested');
-
-    // Close any open dropdown lists
-    setStageSelectOpen(false);
-    setStatusSelectOpen(false);
-    setRatingSelectOpen(false);
-    setInterestSelectOpen(false);
-
-    setIsModalOpen(true);
-  };
-
-  const openEditScheduleModal = (item: any) => {
-    setModalType(item.stage?.toLowerCase().includes('site') ? 'sitevisit' : 'followup');
-    setEditingFollowUpId(item.followUpId);
-    setFormStage(item.stage || 'Office Meeting');
-    setFormStatus(item.status || 'Scheduled');
+  const openFollowUpModal = (item: any | null) => {
+    setEditingFollowUpId(item?.followUpId ?? null);
+    setSavedFollowUp(item);
+    setFormStage(item?.stage || '');
+    setFormStatus(item?.status || '');
     // Keep the saved date and time; only what the user changes is changed
-    const saved = splitDateTime(item.followUpDate, item.followUpTime);
-    setFormDate(saved.date);
-    setFormTime(saved.time);
+    const saved = item ? splitDateTime(item.followUpDate, item.followUpTime) : undefined;
+    setFormDate(saved?.date ?? '');
+    setFormTime(saved?.time ?? '');
     setSavedSchedule(saved);
-    setFormComments(item.comments || '');
-    setFormRating(item.rating || '5');
-    setFormInterest(item.interestStatus || 'Interested');
-
-    // Close any open dropdown lists
-    setStageSelectOpen(false);
-    setStatusSelectOpen(false);
-    setRatingSelectOpen(false);
-    setInterestSelectOpen(false);
-
+    setFormComments(item?.comments || '');
+    setFormRating(item?.rating || '');
+    setFormPropertyId(item?.propertyId ? String(item.propertyId) : '');
+    setFormErrors({});
+    setOpenSelect(null);
     setIsModalOpen(true);
   };
+
+  /** Props every dropdown of the follow-up form shares. */
+  const selectProps = (key: NonNullable<typeof openSelect>, change: (value: string) => void) => ({
+    open: openSelect === key,
+    onToggle: () => setOpenSelect(openSelect === key ? null : key),
+    onChange: (value: string) => {
+      change(value);
+      setOpenSelect(null);
+      setFormErrors((errors) => ({ ...errors, [key]: undefined }));
+    },
+  });
 
   const handleSubmitModalForm = async () => {
     if (!leadId) return;
 
-    if (!formStage || !formStage.trim()) {
-      Toast.show({
-        type: 'error',
-        text1: 'Validation Error',
-        text2: 'Stage is required.',
-      });
-      return;
-    }
     const noDate = editingFollowUpId !== null && !formDate && isClosedStatus(formStatus);
-    const problem = noDate ? null : scheduleError(formDate, formTime, {
-      allowPast: allowsPastSchedule(formStatus, formStage),
-      unchangedFrom: savedSchedule,
-    });
-    if (problem) {
-      Toast.show({ type: 'error', text1: 'Check the date and time', text2: problem });
-      return;
+    const errors = followUpErrors({ stage: formStage, status: formStatus, date: formDate, time: formTime }, noDate);
+    if (!noDate && !errors.date && !errors.time) {
+      const problem = scheduleError(formDate, formTime, {
+        allowPast: allowsPastSchedule(formStatus, formStage),
+        unchangedFrom: savedSchedule,
+      });
+      if (problem) errors.date = problem;
     }
+    setFormErrors(errors);
+    setOpenSelect(null);
+    if (Object.keys(errors).length > 0) return;
 
     setIsSubmittingForm(true);
 
@@ -784,8 +719,8 @@ export default function LeadDetailsScreen() {
       followUpDate: noDate ? null : toApiDateTime(formDate, formTime), // India time, as the CRM stores it
       followUpTime: formTime,
       comments: formComments,
-      interestStatus: formInterest,
-      rating: formRating,
+      propertyId: formPropertyId ? Number(formPropertyId) : null,
+      rating: formRating || null,
     };
 
     let failure: string | null;
@@ -1243,10 +1178,10 @@ export default function LeadDetailsScreen() {
               <TouchableOpacity
                 onPress={handleCall}
                 disabled={!contact?.phone}
-                style={[styles.actionBtn, { backgroundColor: contact?.phone ? '#10b98115' : inputBg }]}
+                style={styles.actionBtn}
               >
-                <Phone size={16} color={contact?.phone ? '#10b981' : subTextColor} />
-                <Text style={[styles.actionBtnText, { color: contact?.phone ? '#10b981' : subTextColor }]}>
+                <Phone size={22} color={contact?.phone ? '#10b981' : subTextColor} />
+                <Text numberOfLines={1} style={[styles.actionBtnText, { color: contact?.phone ? '#10b981' : subTextColor }]}>
                   Call
                 </Text>
               </TouchableOpacity>
@@ -1254,10 +1189,10 @@ export default function LeadDetailsScreen() {
               <TouchableOpacity
                 onPress={handleWhatsApp}
                 disabled={!contact?.phone}
-                style={[styles.actionBtn, { backgroundColor: contact?.phone ? '#22c55e15' : inputBg }]}
+                style={styles.actionBtn}
               >
-                <MessageCircle size={16} color={contact?.phone ? '#22c55e' : subTextColor} />
-                <Text style={[styles.actionBtnText, { color: contact?.phone ? '#22c55e' : subTextColor }]}>
+                <MessageCircle size={22} color={contact?.phone ? '#22c55e' : subTextColor} />
+                <Text numberOfLines={1} style={[styles.actionBtnText, { color: contact?.phone ? '#22c55e' : subTextColor }]}>
                   WhatsApp
                 </Text>
               </TouchableOpacity>
@@ -1265,10 +1200,10 @@ export default function LeadDetailsScreen() {
               <TouchableOpacity
                 onPress={handleEmail}
                 disabled={!contact?.email}
-                style={[styles.actionBtn, { backgroundColor: contact?.email ? '#3b82f615' : inputBg }]}
+                style={styles.actionBtn}
               >
-                <Mail size={16} color={contact?.email ? '#3b82f6' : subTextColor} />
-                <Text style={[styles.actionBtnText, { color: contact?.email ? '#3b82f6' : subTextColor }]}>
+                <Mail size={22} color={contact?.email ? '#3b82f6' : subTextColor} />
+                <Text numberOfLines={1} style={[styles.actionBtnText, { color: contact?.email ? '#3b82f6' : subTextColor }]}>
                   Email
                 </Text>
               </TouchableOpacity>
@@ -1276,10 +1211,10 @@ export default function LeadDetailsScreen() {
               {canManageLead && (
               <TouchableOpacity
                 onPress={() => setAssignModalOpen(true)}
-                style={[styles.actionBtn, { backgroundColor: '#8b5cf615' }]}
+                style={styles.actionBtn}
               >
-                <UserCheck size={16} color="#8b5cf6" />
-                <Text style={[styles.actionBtnText, { color: '#8b5cf6' }]}>
+                <UserCheck size={22} color="#8b5cf6" />
+                <Text numberOfLines={1} style={[styles.actionBtnText, { color: '#8b5cf6' }]}>
                   Assign
                 </Text>
               </TouchableOpacity>
@@ -1540,7 +1475,7 @@ export default function LeadDetailsScreen() {
                   <Text style={[styles.sectionTitle, { color: textColor, marginBottom: 0 }]}>Follow Ups & Schedule</Text>
                   {canManageLead && (
                   <TouchableOpacity
-                    onPress={() => openScheduleModal('followup')}
+                    onPress={() => openFollowUpModal(null)}
                     style={styles.addBtnSmall}
                   >
                     <Plus size={14} color="#ffffff" />
@@ -1587,7 +1522,7 @@ export default function LeadDetailsScreen() {
                           )}
                           {item.rating && (
                             <Text style={{ fontSize: 12, color: subTextColor }}>
-                              Rating: <Text style={{ color: '#f59e0b', fontWeight: '600' }}>{item.rating} ★</Text>
+                              Rating: <Text style={{ color: '#f59e0b', fontWeight: '600' }}>{item.rating}{/^\d+$/.test(item.rating) ? ' ★' : ''}</Text>
                             </Text>
                           )}
                           {item.executiveId && (
@@ -1600,7 +1535,7 @@ export default function LeadDetailsScreen() {
                         {canManageLead && (
                         <View style={{ flexDirection: 'row', justifyContent: 'flex-end', marginTop: 10, paddingTop: 8, borderTopWidth: 1, borderTopColor: borderCol + '40' }}>
                           <TouchableOpacity
-                            onPress={() => openEditScheduleModal(item)}
+                            onPress={() => openFollowUpModal(item)}
                             style={{ flexDirection: 'row', alignItems: 'center', gap: 4 }}
                           >
                             <CalendarCheck size={14} color="#3b82f6" />
@@ -2411,164 +2346,64 @@ export default function LeadDetailsScreen() {
           <View style={[styles.modalCard, { backgroundColor: cardBg, borderColor: borderCol }]}>
             <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 16 }}>
               <Text style={[styles.modalTitle, { color: textColor }]}>
-                {modalType === 'sitevisit' ? 'Schedule Site Visit' : editingFollowUpId !== null ? 'Edit Follow-up' : 'Add Follow-up'}
+                {editingFollowUpId !== null ? 'Update Follow-Up' : 'Add Follow-Up'}
               </Text>
               <TouchableOpacity onPress={() => setIsModalOpen(false)}>
                 <X size={20} color={subTextColor} />
               </TouchableOpacity>
             </View>
 
-            <ScrollView style={{ maxHeight: 350 }} nestedScrollEnabled={true}>
-              {/* Stage Selection */}
-              <Text style={[styles.inputLabel, { color: subTextColor }]}>Stage *</Text>
-              <TouchableOpacity
-                onPress={() => {
-                  setStageSelectOpen(!stageSelectOpen);
-                  setStatusSelectOpen(false);
-                  setRatingSelectOpen(false);
-                  setInterestSelectOpen(false);
-                }}
-                style={[styles.dropdownTrigger, { backgroundColor: inputBg, borderColor: borderCol }]}
-              >
-                <Text style={{ color: formStage ? textColor : subTextColor }}>
-                  {options.stages.find((s: any) => s.value === formStage)?.label || formStage || 'Select Stage'}
-                </Text>
-                <ChevronDown size={14} color={subTextColor} />
-              </TouchableOpacity>
-              {stageSelectOpen && (
-                <View style={[styles.dropdownOptionsList, { backgroundColor: cardBg, borderColor: borderCol }]}>
-                  {options.stages.map((item: any) => (
-                    <TouchableOpacity
-                      key={item.value}
-                      style={[styles.dropdownOptionItem, { borderBottomColor: borderCol }]}
-                      onPress={() => {
-                        setFormStage(item.value);
-                        setStageSelectOpen(false);
-                      }}
-                    >
-                      <Text style={{ color: textColor }}>{item.label}</Text>
-                    </TouchableOpacity>
-                  ))}
-                </View>
-              )}
-
-              {/* Status Selection */}
-              <Text style={[styles.inputLabel, { color: subTextColor }]}>Status *</Text>
-              <TouchableOpacity
-                onPress={() => {
-                  setStatusSelectOpen(!statusSelectOpen);
-                  setStageSelectOpen(false);
-                  setRatingSelectOpen(false);
-                  setInterestSelectOpen(false);
-                }}
-                style={[styles.dropdownTrigger, { backgroundColor: inputBg, borderColor: borderCol }]}
-              >
-                <Text style={{ color: formStatus ? textColor : subTextColor }}>
-                  {options.followUpStatuses.find((s: any) => s.value === formStatus)?.label || formStatus || 'Select Status'}
-                </Text>
-                <ChevronDown size={14} color={subTextColor} />
-              </TouchableOpacity>
-              {statusSelectOpen && (
-                <View style={[styles.dropdownOptionsList, { backgroundColor: cardBg, borderColor: borderCol }]}>
-                  {options.followUpStatuses.map((item: any) => (
-                    <TouchableOpacity
-                      key={item.value}
-                      style={[styles.dropdownOptionItem, { borderBottomColor: borderCol }]}
-                      onPress={() => {
-                        setFormStatus(item.value);
-                        setStatusSelectOpen(false);
-                      }}
-                    >
-                      <Text style={{ color: textColor }}>{item.label}</Text>
-                    </TouchableOpacity>
-                  ))}
-                </View>
-              )}
-
-              {/* Date Input */}
-              <Text style={[styles.inputLabel, { color: subTextColor }]}>Date & time (India time) *</Text>
-              <DateTimeFields
-                date={formDate}
-                time={formTime}
-                minDate={allowsPastSchedule(formStatus, formStage) ? undefined : nowInCrm().date}
-                onChange={(date, time) => {
-                  setFormDate(date);
-                  setFormTime(time);
-                }}
+            <ScrollView style={{ maxHeight: 430 }} nestedScrollEnabled keyboardShouldPersistTaps="handled">
+              <FormSelect
+                label="Stage" required placeholder="Select Stage" value={formStage} error={formErrors.stage}
+                options={followUpStageOptions(savedFollowUp?.stage)}
+                {...selectProps('stage', setFormStage)}
+              />
+              <FormSelect
+                label="Status" required placeholder="Select Status" value={formStatus} error={formErrors.status}
+                options={followUpStatusOptions(editingFollowUpId !== null, savedFollowUp?.status)}
+                {...selectProps('status', setFormStatus)}
+              />
+              <FormSelect
+                label="Project / Property" value={formPropertyId}
+                placeholder={projectsQuery.isLoading ? 'Loading projects…' : 'Select Project'}
+                hint={projectsQuery.isError ? 'Projects could not be loaded. You can save without one.' : 'Select the property for site visit'}
+                options={[
+                  // A saved project can be changed but not removed: the server keeps the old one when none is sent
+                  ...(savedFollowUp?.propertyId ? [] : [{ value: '', label: 'Select Project' }]),
+                  ...(projectsQuery.data ?? []),
+                ]}
+                {...selectProps('project', setFormPropertyId)}
+              />
+              <FormSelect
+                label="Rating" placeholder="Select Rating" value={formRating}
+                options={followUpRatingOptions(savedFollowUp?.rating)}
+                {...selectProps('rating', setFormRating)}
               />
 
-              {/* Rating Selection */}
-              <Text style={[styles.inputLabel, { color: subTextColor }]}>Rating</Text>
-              <TouchableOpacity
-                onPress={() => {
-                  setRatingSelectOpen(!ratingSelectOpen);
-                  setStageSelectOpen(false);
-                  setStatusSelectOpen(false);
-                  setInterestSelectOpen(false);
-                }}
-                style={[styles.dropdownTrigger, { backgroundColor: inputBg, borderColor: borderCol }]}
-              >
-                <Text style={{ color: formRating ? textColor : subTextColor }}>
-                  {options.ratings.find((r: any) => r.value === formRating)?.label || formRating || 'Select Rating'}
-                </Text>
-                <ChevronDown size={14} color={subTextColor} />
-              </TouchableOpacity>
-              {ratingSelectOpen && (
-                <View style={[styles.dropdownOptionsList, { backgroundColor: cardBg, borderColor: borderCol }]}>
-                  {options.ratings.map((item: any) => (
-                    <TouchableOpacity
-                      key={item.value}
-                      style={[styles.dropdownOptionItem, { borderBottomColor: borderCol }]}
-                      onPress={() => {
-                        setFormRating(item.value);
-                        setRatingSelectOpen(false);
-                      }}
-                    >
-                      <Text style={{ color: textColor }}>{item.label}</Text>
-                    </TouchableOpacity>
-                  ))}
-                </View>
-              )}
+              <FormLabel text="Follow Up Date" required />
+              <DateField
+                label="Follow Up Date" value={formDate}
+                minDate={allowsPastSchedule(formStatus, formStage) ? undefined : nowInCrm().date}
+                onChange={(date) => { setFormDate(date); setFormErrors((errors) => ({ ...errors, date: undefined })); }}
+                style={formErrors.date ? { borderColor: '#ef4444' } : undefined}
+              />
+              <FormError text={formErrors.date} />
 
-              {/* Interest Status Selection */}
-              <Text style={[styles.inputLabel, { color: subTextColor }]}>Interest Status</Text>
-              <TouchableOpacity
-                onPress={() => {
-                  setInterestSelectOpen(!interestSelectOpen);
-                  setStageSelectOpen(false);
-                  setStatusSelectOpen(false);
-                  setRatingSelectOpen(false);
-                }}
-                style={[styles.dropdownTrigger, { backgroundColor: inputBg, borderColor: borderCol }]}
-              >
-                <Text style={{ color: formInterest ? textColor : subTextColor }}>
-                  {options.interestStatuses.find((i: any) => i.value === formInterest)?.label || formInterest || 'Select Interest Status'}
-                </Text>
-                <ChevronDown size={14} color={subTextColor} />
-              </TouchableOpacity>
-              {interestSelectOpen && (
-                <View style={[styles.dropdownOptionsList, { backgroundColor: cardBg, borderColor: borderCol }]}>
-                  {options.interestStatuses.map((item: any) => (
-                    <TouchableOpacity
-                      key={item.value}
-                      style={[styles.dropdownOptionItem, { borderBottomColor: borderCol }]}
-                      onPress={() => {
-                        setFormInterest(item.value);
-                        setInterestSelectOpen(false);
-                      }}
-                    >
-                      <Text style={{ color: textColor }}>{item.label}</Text>
-                    </TouchableOpacity>
-                  ))}
-                </View>
-              )}
+              <FormLabel text="Follow Up Time" required />
+              <TimeField
+                label="Follow Up Time" value={formTime}
+                onChange={(time) => { setFormTime(time); setFormErrors((errors) => ({ ...errors, date: undefined, time: undefined })); }}
+                style={formErrors.time ? { borderColor: '#ef4444' } : undefined}
+              />
+              <FormError text={formErrors.time} />
 
               {/* Comments Input */}
-              <Text style={[styles.inputLabel, { color: subTextColor }]}>Comments</Text>
+              <FormLabel text="Comments / Remarks" />
               <TextInput
                 style={[styles.modalInput, { backgroundColor: inputBg, color: textColor, height: 70, borderWidth: 1, borderColor: borderCol, textAlignVertical: 'top' }]}
                 multiline
-                placeholder="Enter remarks or schedule comments..."
+                placeholder="Enter follow-up notes, discussion points, or action items..."
                 placeholderTextColor={subTextColor}
                 value={formComments}
                 onChangeText={setFormComments}
@@ -2942,12 +2777,11 @@ const styles = StyleSheet.create({
   },
   actionBtn: {
     flex: 1,
-    flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
     gap: 6,
-    paddingVertical: 9,
-    borderRadius: 8,
+    minHeight: 48,
+    paddingVertical: 4,
   },
   actionBtnText: {
     fontSize: 12,
@@ -3152,12 +2986,6 @@ const styles = StyleSheet.create({
     fontSize: 18,
     fontWeight: '700',
   },
-  inputLabel: {
-    fontSize: 12,
-    fontWeight: '600',
-    marginTop: 10,
-    marginBottom: 4,
-  },
   modalInput: {
     paddingHorizontal: 12,
     paddingVertical: 8,
@@ -3170,26 +2998,5 @@ const styles = StyleSheet.create({
     borderRadius: 8,
     alignItems: 'center',
     justifyContent: 'center',
-  },
-  dropdownTrigger: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    paddingHorizontal: 12,
-    paddingVertical: 10,
-    borderRadius: 8,
-    borderWidth: 1,
-    minHeight: 40,
-  },
-  dropdownOptionsList: {
-    borderRadius: 8,
-    borderWidth: 1,
-    marginTop: 4,
-    overflow: 'hidden',
-  },
-  dropdownOptionItem: {
-    paddingHorizontal: 12,
-    paddingVertical: 10,
-    borderBottomWidth: 1,
   },
 });

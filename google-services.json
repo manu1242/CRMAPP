@@ -1,0 +1,29 @@
+{
+  "project_info": {
+    "project_number": "140087309161",
+    "project_id": "realestate-crm-9d9cb",
+    "storage_bucket": "realestate-crm-9d9cb.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:140087309161:android:a67b6be945b1769cf9c3f8",
+        "android_client_info": {
+          "package_name": "com.ultrakey.crm"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyBSPRctO28p80AsDCcjkhSilkeLvSJ7dPE"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}

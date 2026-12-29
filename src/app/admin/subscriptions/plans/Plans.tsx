@@ -191,11 +191,11 @@ export default function PlansScreen() {
   };
 
   const handleSavePlan = async () => {
-    if (!form.planName) {
+    if (!form.planName.trim() || !form.planType?.trim() || !form.supportLevel?.trim()) {
       Toast.show({
         type: 'error',
         text1: 'Validation Error',
-        text2: 'Plan Name is required.',
+        text2: 'Plan Name, Plan Type and Support Level are required.',
       });
       return;
     }
@@ -796,7 +796,7 @@ export default function PlansScreen() {
               <View style={{ flexDirection: 'row', gap: 10 }}>
                 <View style={{ flex: 1 }}>
                   <Text style={{ fontSize: 12, fontWeight: '600', color: subTextColor, marginBottom: 4 }}>
-                    Plan Type
+                    Plan Type *
                   </Text>
                   <TextInput
                     style={{
@@ -818,7 +818,7 @@ export default function PlansScreen() {
 
                 <View style={{ flex: 1 }}>
                   <Text style={{ fontSize: 12, fontWeight: '600', color: subTextColor, marginBottom: 4 }}>
-                    Support Level
+                    Support Level *
                   </Text>
                   <TextInput
                     style={{
@@ -842,7 +842,7 @@ export default function PlansScreen() {
               <View style={{ flexDirection: 'row', gap: 10 }}>
                 <View style={{ flex: 1 }}>
                   <Text style={{ fontSize: 12, fontWeight: '600', color: subTextColor, marginBottom: 4 }}>
-                    Monthly Price (₹)
+                    Monthly Price (₹) *
                   </Text>
                   <TextInput
                     style={{
@@ -863,7 +863,7 @@ export default function PlansScreen() {
 
                 <View style={{ flex: 1 }}>
                   <Text style={{ fontSize: 12, fontWeight: '600', color: subTextColor, marginBottom: 4 }}>
-                    Yearly Price (₹)
+                    Yearly Price (₹) *
                   </Text>
                   <TextInput
                     style={{
@@ -886,7 +886,7 @@ export default function PlansScreen() {
               <View style={{ flexDirection: 'row', gap: 10 }}>
                 <View style={{ flex: 1 }}>
                   <Text style={{ fontSize: 12, fontWeight: '600', color: subTextColor, marginBottom: 4 }}>
-                    Max Agents (-1 = Unltd)
+                    Max Agents (-1 = Unltd) *
                   </Text>
                   <TextInput
                     style={{
@@ -907,7 +907,7 @@ export default function PlansScreen() {
 
                 <View style={{ flex: 1 }}>
                   <Text style={{ fontSize: 12, fontWeight: '600', color: subTextColor, marginBottom: 4 }}>
-                    Leads / Month (-1 = Unltd)
+                    Leads / Month (-1 = Unltd) *
                   </Text>
                   <TextInput
                     style={{
@@ -923,6 +923,50 @@ export default function PlansScreen() {
                     keyboardType="number-pad"
                     value={String(form.maxLeadsPerMonth)}
                     onChangeText={(val) => setForm({ ...form, maxLeadsPerMonth: parseInt(val) || 100 })}
+                  />
+                </View>
+              </View>
+
+              <View style={{ flexDirection: 'row', gap: 10 }}>
+                <View style={{ flex: 1 }}>
+                  <Text style={{ fontSize: 12, fontWeight: '600', color: subTextColor, marginBottom: 4 }}>
+                    Storage (GB) *
+                  </Text>
+                  <TextInput
+                    style={{
+                      height: 42,
+                      borderRadius: 8,
+                      borderWidth: 1,
+                      borderColor: borderCol,
+                      paddingHorizontal: 12,
+                      color: textColor,
+                      backgroundColor: bgColor,
+                      fontSize: 13,
+                    }}
+                    keyboardType="number-pad"
+                    value={String(form.maxStorageGB)}
+                    onChangeText={(val) => setForm({ ...form, maxStorageGB: parseInt(val) || 1 })}
+                  />
+                </View>
+
+                <View style={{ flex: 1 }}>
+                  <Text style={{ fontSize: 12, fontWeight: '600', color: subTextColor, marginBottom: 4 }}>
+                    Sort Order *
+                  </Text>
+                  <TextInput
+                    style={{
+                      height: 42,
+                      borderRadius: 8,
+                      borderWidth: 1,
+                      borderColor: borderCol,
+                      paddingHorizontal: 12,
+                      color: textColor,
+                      backgroundColor: bgColor,
+                      fontSize: 13,
+                    }}
+                    keyboardType="number-pad"
+                    value={String(form.sortOrder)}
+                    onChangeText={(val) => setForm({ ...form, sortOrder: parseInt(val) || 1 })}
                   />
                 </View>
               </View>

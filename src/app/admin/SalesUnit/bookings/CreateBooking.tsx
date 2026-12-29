@@ -27,6 +27,8 @@ import {
     Paperclip,
 } from 'lucide-react-native';
 import { DateField } from '../../../../components/DateTimeField';
+import { FormSelect } from '../../../../admin/components/FormSelect';
+import { DEFAULT_INTEREST_RATE, EMI_TENURES, emiError, monthlyEmi } from '../../../../utils/emiPlan';
 import { nowInCrm } from '../../../../utils/crmDateTime';
 import Toast from 'react-native-toast-message';
 import * as ImagePicker from 'expo-image-picker';
@@ -52,7 +54,8 @@ import { PropertyItem } from '../../../../admin/models/PropertyTypes';
 import { PropertyFloor, PropertyFlat } from '../../../../admin/models/QuoatationTypes';
 import { savedToast } from '../../../../utils/emailOutcome';
 
-const PAYMENT_TYPES = ['EMI', 'Lump Sum', 'Bank Finance', 'Self Funding'];
+// The two types of the web form. The server can't make invoices for any other value.
+const PAYMENT_TYPES = [{ value: 'EMI', label: 'EMI plan' }, { value: 'FullPayment', label: 'Full payment' }];
 const BOOKING_DOC_TYPES = ['Aadhar', 'PAN', 'Agreement', 'Cheque', 'Passport', 'Allotment Letter', 'Salary Slip', 'Bank Statement', 'Other'];
 
 function formatCurrency(amount: number | null | undefined): string {
@@ -205,6 +208,10 @@ export default function CreateBookingScreen() {
     const [bookingAmount, setBookingAmount] = useState('200000');
     const [totalAmount, setTotalAmount] = useState('5000000');
     const [paymentType, setPaymentType] = useState('EMI');
+    const [emiTenure, setEmiTenure] = useState(EMI_TENURES[0].value);
+    const [emiInterestRate, setEmiInterestRate] = useState(DEFAULT_INTEREST_RATE);
+    const [emiFirstDueDate, setEmiFirstDueDate] = useState('');
+    const [isTenureOpen, setTenureOpen] = useState(false);
     const [notes, setNotes] = useState('');
     const [agreementDate, setAgreementDate] = useState(nowInCrm().date);
     const [possessionDate, setPossessionDate] = useState(() => {
@@ -435,6 +442,23 @@ export default function CreateBookingScreen() {
             Toast.show({ type: 'error', text1: 'Validation Error', text2: 'Please select an Accepted Quotation.' });
             return;
         }
+        if (!(parseFloat(bookingAmount) > 0)) {
+            Toast.show({ type: 'error', text1: 'Validation Error', text2: 'Please enter the Booking Advance Amount.' });
+            return;
+        }
+        const emiProblem = paymentType === 'EMI' ? emiError(emiTenure, emiInterestRate, emiFirstDueDate) : null;
+        if (emiProblem) {
+            Toast.show({ type: 'error', text1: 'Validation Error', text2: emiProblem });
+            return;
+        }
+        if (!agreementDate) {
+            Toast.show({ type: 'error', text1: 'Validation Error', text2: 'Please select the Agreement Date.' });
+            return;
+        }
+        if (!possessionDate) {
+            Toast.show({ type: 'error', text1: 'Validation Error', text2: 'Please select the Expected Possession Date.' });
+            return;
+        }
         const dateRegex = /^\d{4}-\d{2}-\d{2}$/;
         if (agreementDate && !dateRegex.test(agreementDate.trim())) {
             Toast.show({ type: 'error', text1: 'Validation Error', text2: 'Agreement Date must be in YYYY-MM-DD format.' });
@@ -449,6 +473,11 @@ export default function CreateBookingScreen() {
             quotationId: selectedQuotationId,
             bookingAmount: parseFloat(bookingAmount) || 0,
             paymentType,
+            ...(paymentType === 'EMI' && {
+                emiTenure: parseInt(emiTenure, 10),
+                emiInterestRate: Number(emiInterestRate),
+                emiFirstDueDate: `${emiFirstDueDate}T00:00:00`,
+            }),
             agreementDate: agreementDate ? `${agreementDate.trim()}T00:00:00Z` : null,
             possessionDate: possessionDate ? `${possessionDate.trim()}T00:00:00Z` : null,
             notes: notes || null,
@@ -703,9 +732,11 @@ export default function CreateBookingScreen() {
 
                         {/* Payment Type */}
                         <View>
-                            <Text style={[styles.inputLabel, { color: theme.textSecondary }]}>Payment Type</Text>
+                            <Text style={[styles.inputLabel, { color: theme.textSecondary }]}>
+                                Payment Type <Text style={{ color: '#ef4444' }}>*</Text>
+                            </Text>
                             <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 8, paddingVertical: 4 }}>
-                                {PAYMENT_TYPES.map((type) => {
+                                {PAYMENT_TYPES.map(({ value: type, label }) => {
                                     const isSelected = paymentType === type;
                                     return (
                                         <TouchableOpacity
@@ -720,13 +751,52 @@ export default function CreateBookingScreen() {
                                             ]}
                                         >
                                             <Text style={[styles.pillText, { color: isSelected ? '#ffffff' : theme.textSecondary }]}>
-                                                {type}
+                                                {label}
                                             </Text>
                                         </TouchableOpacity>
                                     );
                                 })}
                             </ScrollView>
                         </View>
+
+                        {paymentType === 'EMI' && (
+                            <>
+                                <FormSelect
+                                    label="Tenure / installments"
+                                    required
+                                    value={emiTenure}
+                                    options={EMI_TENURES}
+                                    placeholder="Select tenure"
+                                    open={isTenureOpen}
+                                    onToggle={() => setTenureOpen(!isTenureOpen)}
+                                    onChange={(value) => { setEmiTenure(value); setTenureOpen(false); }}
+                                />
+                                <View>
+                                    <Text style={[styles.inputLabel, { color: theme.textSecondary }]}>
+                                        Interest Rate (% p.a.) <Text style={{ color: '#ef4444' }}>*</Text>
+                                    </Text>
+                                    <View style={[styles.inputRow, { backgroundColor: theme.inputBg, borderColor: theme.border }]}>
+                                        <TextInput
+                                            style={[styles.textInput, { color: theme.textPrimary }]}
+                                            keyboardType="decimal-pad"
+                                            placeholder="8.5"
+                                            placeholderTextColor={theme.textMuted}
+                                            value={emiInterestRate}
+                                            onChangeText={setEmiInterestRate}
+                                        />
+                                    </View>
+                                </View>
+                                <View>
+                                    <Text style={[styles.inputLabel, { color: theme.textSecondary }]}>
+                                        First Due Date <Text style={{ color: '#ef4444' }}>*</Text>
+                                    </Text>
+                                    <DateField label="First due date" value={emiFirstDueDate} onChange={setEmiFirstDueDate} style={[styles.inputRow, { backgroundColor: theme.inputBg, borderColor: theme.border }]} />
+                                </View>
+                                <Text style={{ fontSize: 12, color: theme.textSecondary }}>
+                                    Monthly EMI: {formatCurrency(monthlyEmi(parseFloat(totalAmount) || 0, parseFloat(bookingAmount) || 0, parseInt(emiTenure, 10), Number(emiInterestRate) || 0))}
+                                </Text>
+                            </>
+                        )}
 
                         {/* Agreement Date */}
                         <View>

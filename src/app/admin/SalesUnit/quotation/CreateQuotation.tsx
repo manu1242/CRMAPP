@@ -318,14 +318,6 @@ export default function CreateQuotation() {
             Toast.show({ type: 'error', text1: 'Validation Error', text2: 'Please enter a Valid Until Date.' });
             return;
         }
-        if (!notes || !notes.trim()) {
-            Toast.show({ type: 'error', text1: 'Validation Error', text2: 'Please enter Notes & Terms Description.' });
-            return;
-        }
-        if (formMode === 'edit' && (!changeReason || !changeReason.trim())) {
-            Toast.show({ type: 'error', text1: 'Validation Error', text2: 'Please enter a Version Change Reason.' });
-            return;
-        }
         if (lineItems.length === 0) {
             Toast.show({ type: 'error', text1: 'Validation Error', text2: 'Please add at least one line item.' });
             return;
@@ -386,7 +378,7 @@ export default function CreateQuotation() {
         } else {
             const updatePayload: QuotationUpdateData = {
                 ...payload,
-                changeReason: changeReason || `Modified on ${new Date().toLocaleDateString()}`,
+                changeReason: changeReason.trim() || `Modified on ${new Date().toLocaleDateString()}`,
             };
             updateQuotationMutation.mutate(
                 { id: selectedQuotationId!, data: updatePayload },
@@ -821,7 +813,7 @@ export default function CreateQuotation() {
                         {/* Notes */}
                         <View style={{ marginTop: 12 }}>
                             <Text style={[styles.inputLabel, { color: theme.textSecondary }]}>
-                                Notes & Terms Description <Text style={{ color: '#ef4444' }}>*</Text>
+                                Notes & Terms Description
                             </Text>
                             <TextInput
                                 style={[styles.notesTextArea, { backgroundColor: theme.inputBg, borderColor: theme.border, color: theme.textPrimary }]}
@@ -838,7 +830,7 @@ export default function CreateQuotation() {
                         {formMode === 'edit' ? (
                             <View style={{ marginTop: 12 }}>
                                 <Text style={[styles.inputLabel, { color: theme.textSecondary }]}>
-                                    Version Change Reason <Text style={{ color: '#ef4444' }}>*</Text>
+                                    Version Change Reason
                                 </Text>
                                 <TextInput
                                     style={[styles.notesTextArea, { backgroundColor: theme.inputBg, borderColor: theme.border, color: theme.textPrimary }]}

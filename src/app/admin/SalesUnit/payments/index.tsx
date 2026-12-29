@@ -41,6 +41,7 @@ import {
 } from 'lucide-react-native';
 import { DateField } from '../../../../components/DateTimeField';
 import { nowInCrm } from '../../../../utils/crmDateTime';
+import { PAYMENT_METHODS, needsTransactionReference, paymentMethodError, paymentMethodPayload, showsBankName } from '../../../../utils/paymentForm';
 import { useTheme } from '../../../../contexts/ThemeContext';
 import { getAdminTheme } from '../../../../theme/adminTheme';
 import {
@@ -254,15 +255,11 @@ export default function PaymentsScreen() {
       Alert.alert('Validation Error', 'Please select a Payment Date.');
       return;
     }
-    if (paymentMethod === 'Cheque') {
-      if (!chequeNumber.trim()) {
-        Alert.alert('Validation Error', 'Please enter Cheque Number.');
-        return;
-      }
-      if (!chequeDate) {
-        Alert.alert('Validation Error', 'Please enter Cheque Date.');
-        return;
-      }
+    const methodDetails = { transactionReference, bankName, chequeNumber, chequeDate };
+    const methodError = paymentMethodError(paymentMethod, methodDetails);
+    if (methodError) {
+      Alert.alert('Validation Error', methodError);
+      return;
     }
 
     const payload: RecordPaymentRequest = {
@@ -270,10 +267,7 @@ export default function PaymentsScreen() {
       amount: amt,
       paymentMethod,
       paymentDate: `${paymentDate}T00:00:00`,
-      transactionReference: transactionReference.trim() || null,
-      bankName: bankName.trim() || null,
-      chequeNumber: chequeNumber.trim() || null,
-      chequeDate: chequeDate ? `${chequeDate}T00:00:00` : null,
+      ...paymentMethodPayload(paymentMethod, methodDetails),
       notes: notes.trim() || null,
     };
 
@@ -1093,7 +1087,7 @@ export default function PaymentsScreen() {
                           elevation: 3,
                           zIndex: 100,
                         }}>
-                          {['Cash', 'Bank Transfer', 'Cheque', 'UPI', 'Card', 'Other'].map((method) => (
+                          {PAYMENT_METHODS.map((method) => (
                             <TouchableOpacity
                               key={method}
                               onPress={() => {
@@ -1115,8 +1109,8 @@ export default function PaymentsScreen() {
                         </View>
                       )}
                     </View>
-                    <View style={{ flex: 1 }}>
-                      <Text style={[styles.inputLabel, { color: theme.textSecondary }]}>Transaction Ref</Text>
+                    {needsTransactionReference(paymentMethod) && <View style={{ flex: 1 }}>
+                      <Text style={[styles.inputLabel, { color: theme.textSecondary }]}>Transaction Ref *</Text>
                       <View style={[styles.formInputContainer, { backgroundColor: theme.secondaryBg, borderColor: theme.border, marginTop: 6 }]}>
                         <TextInput
                           style={[styles.formTextInput, { color: theme.textPrimary }]}
@@ -1126,11 +1120,11 @@ export default function PaymentsScreen() {
                           onChangeText={setTransactionReference}
                         />
                       </View>
-                    </View>
+                    </View>}
                   </View>
 
                   {/* Conditional Banks Inputs */}
-                  {['Bank Transfer', 'Cheque', 'Card'].includes(paymentMethod) && (
+                  {showsBankName(paymentMethod) && (
                     <View style={{ gap: 10, marginBottom: 10 }}>
                       <View>
                         <Text style={[styles.inputLabel, { color: theme.textSecondary }]}>Bank Name</Text>

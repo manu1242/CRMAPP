@@ -241,7 +241,13 @@ export const API_ENDPOINTS = {
   FILES: {
     UPLOAD: '/api/v1/files/upload',
   },
+  LOCATION: {
+    SUGGESTIONS: '/api/v1/location/suggestions',
+    REVERSE: '/api/v1/location/reverse',
+  },
   INVOICES: {
+    TAX_RATE: '/api/v1/invoices/tax-rate',
+    MILESTONES: (bookingId: number | string) => `/api/v1/invoices/booking/${bookingId}/milestones`,
     GET_INVOICE: '/api/v1/invoices',
     BY_ID: (id: number | string) => `/api/v1/invoices/${id}`,
     GENERATE: '/api/v1/invoices/generate',

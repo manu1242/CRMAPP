@@ -5,7 +5,8 @@ import { ApiResponse } from '../models/QuoatationTypes';
 import {
   InvoiceListData,
   Invoice,
-  InvoiceGenerateInput
+  InvoiceGenerateInput,
+  BookingMilestone
 } from '../models/InvoiceTypes';
 import { RecordPaymentRequest, PaymentItem } from '../models/PaymentTypes';
 
@@ -104,6 +105,22 @@ export async function recordInvoicePayment(
     console.error('Error recording invoice payment:', error);
     throw error;
   }
+}
+
+/**
+ * GST percent a new invoice starts with (Company Settings)
+ */
+export async function getInvoiceTaxRate(): Promise<number> {
+  const res = await apiClient.get<ApiResponse<{ gstRate: number }>>(API_ENDPOINTS.INVOICES.TAX_RATE);
+  return Number(res.data.gstRate);
+}
+
+/**
+ * Instalments of a booking that have no invoice yet
+ */
+export async function getBookingMilestones(bookingId: number): Promise<BookingMilestone[]> {
+  const res = await apiClient.get<ApiResponse<BookingMilestone[]>>(API_ENDPOINTS.INVOICES.MILESTONES(bookingId));
+  return res.data ?? [];
 }
 
 /**

@@ -18,6 +18,7 @@ import Toast from 'react-native-toast-message';
 import { ChevronLeft, FileText, Phone, Mail, Clock, Download, Trash2, Send, CreditCard } from 'lucide-react-native';
 import { DateField } from '../../../../components/DateTimeField';
 import { nowInCrm } from '../../../../utils/crmDateTime';
+import { PAYMENT_METHODS, needsTransactionReference, paymentMethodError, paymentMethodPayload, showsBankName } from '../../../../utils/paymentForm';
 import { useTheme } from '../../../../contexts/ThemeContext';
 import { getAdminTheme } from '../../../../theme/adminTheme';
 import { useInvoiceDetail, useDeleteInvoice, useSendInvoice, useRecordInvoicePayment } from '../../../../admin/hooks/useInvoices';
@@ -148,15 +149,18 @@ export default function InvoiceDetailScreen() {
             Toast.show({ type: 'error', text1: 'Validation Error', text2: 'Please select a payment date.' });
             return;
         }
+        const methodDetails = { transactionReference: txRef, bankName, chequeNumber: chequeNo, chequeDate };
+        const methodError = paymentMethodError(paymentMethod, methodDetails);
+        if (methodError) {
+            Toast.show({ type: 'error', text1: 'Validation Error', text2: methodError });
+            return;
+        }
 
         const payload = {
             amount: amt,
             paymentMethod,
             paymentDate: `${paymentDate}T00:00:00`,
-            transactionReference: txRef.trim() || null,
-            bankName: bankName.trim() || null,
-            chequeNumber: chequeNo.trim() || null,
-            chequeDate: chequeDate.trim() ? `${chequeDate}T00:00:00` : null,
+            ...paymentMethodPayload(paymentMethod, methodDetails),
             notes: paymentNotes.trim() || null,
         };
 
@@ -339,7 +343,7 @@ export default function InvoiceDetailScreen() {
                             <Text style={{ color: theme.textPrimary, fontSize: 11, fontWeight: '600' }}>{formatCurrency(invoice.amount)}</Text>
                         </View>
                         <View style={styles.summaryRow}>
-                            <Text style={{ color: theme.textSecondary, fontSize: 11 }}>GST (5%)</Text>
+                            <Text style={{ color: theme.textSecondary, fontSize: 11 }}>GST{invoice.amount > 0 ? ` (${Number(((invoice.taxAmount / invoice.amount) * 100).toFixed(2))}%)` : ''}</Text>
                             <Text style={{ color: theme.textPrimary, fontSize: 11, fontWeight: '600' }}>{formatCurrency(invoice.taxAmount)}</Text>
                         </View>
                         <View style={[styles.summaryRow, { backgroundColor: theme.brand, padding: 6, borderRadius: 6, marginTop: 6 }]}>
@@ -597,7 +601,7 @@ export default function InvoiceDetailScreen() {
 
                                     {isMethodDropdownOpen && (
                                         <View style={{ borderWidth: 1, borderColor: theme.border, borderRadius: 12, backgroundColor: theme.inputBg, marginTop: 4, padding: 8 }}>
-                                            {['Cash', 'Cheque', 'UPI', 'NEFT', 'RTGS', 'Card'].map((m) => (
+                                            {PAYMENT_METHODS.map((m) => (
                                                 <TouchableOpacity
                                                     key={m}
                                                     onPress={() => {
@@ -620,9 +624,9 @@ export default function InvoiceDetailScreen() {
                                 </View>
 
                                 {/* Transaction Reference (UPI / NEFT etc) */}
-                                {paymentMethod !== 'Cash' && (
+                                {needsTransactionReference(paymentMethod) && (
                                     <View>
-                                        <Text style={[styles.inputLabel, { color: theme.textSecondary }]}>Transaction Reference / ID</Text>
+                                        <Text style={[styles.inputLabel, { color: theme.textSecondary }]}>Transaction Reference / ID *</Text>
                                         <View style={[styles.formInputContainer, { backgroundColor: theme.inputBg, borderColor: theme.border }]}>
                                             <TextInput
                                                 style={[styles.formTextInput, { color: theme.textPrimary }]}
@@ -636,7 +640,7 @@ export default function InvoiceDetailScreen() {
                                 )}
 
                                 {/* Bank Name (Optional) */}
-                                {['UPI', 'NEFT', 'RTGS', 'Cheque', 'Card'].includes(paymentMethod) && (
+                                {showsBankName(paymentMethod) && (
                                     <View>
                                         <Text style={[styles.inputLabel, { color: theme.textSecondary }]}>Bank Name</Text>
                                         <View style={[styles.formInputContainer, { backgroundColor: theme.inputBg, borderColor: theme.border }]}>
@@ -655,7 +659,7 @@ export default function InvoiceDetailScreen() {
                                 {paymentMethod === 'Cheque' && (
                                     <>
                                         <View>
-                                            <Text style={[styles.inputLabel, { color: theme.textSecondary }]}>Cheque Number</Text>
+                                            <Text style={[styles.inputLabel, { color: theme.textSecondary }]}>Cheque Number *</Text>
                                             <View style={[styles.formInputContainer, { backgroundColor: theme.inputBg, borderColor: theme.border }]}>
                                                 <TextInput
                                                     style={[styles.formTextInput, { color: theme.textPrimary }]}
@@ -667,7 +671,7 @@ export default function InvoiceDetailScreen() {
                                             </View>
                                         </View>
                                         <View>
-                                            <Text style={[styles.inputLabel, { color: theme.textSecondary }]}>Cheque Date</Text>
+                                            <Text style={[styles.inputLabel, { color: theme.textSecondary }]}>Cheque Date *</Text>
                                             <DateField label="Cheque date" value={chequeDate} onChange={setChequeDate} clearable style={[styles.formInputContainer, { backgroundColor: theme.inputBg, borderColor: theme.border }]} />
                                         </View>
                                     </>

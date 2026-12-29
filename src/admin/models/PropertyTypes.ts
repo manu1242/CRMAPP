@@ -46,6 +46,10 @@ export interface PropertyDetails {
   builderPhone?: string;
   builderEmail?: string;
   location: string;
+  postalCode?: string;
+  pinpointAddress?: string;
+  pinpointLatitude?: number | null;
+  pinpointLongitude?: number | null;
   areaSqft: number | null;
   price: number | null;
   purchaseType: string;

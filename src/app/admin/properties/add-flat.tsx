@@ -169,8 +169,20 @@ export default function AddFlatScreen() {
   }, [flats, isEditMode, fId]);
 
   const handleSave = async () => {
-    if (!form.flatName.trim()) {
-      Toast.show({ type: 'error', text1: 'Validation', text2: 'Flat Name is required.' });
+    const missing = [
+      ['Block Name', form.blockName.trim()],
+      ['Floor', form.floorName.trim()],
+      ['Flat Name', form.flatName.trim()],
+      ['BHK', form.bhk],
+      ['Property Type', form.propertyType],
+      ['Area', parseFloat(form.areaSqft) > 0],
+      ['Total Price', parseFloat(form.price) > 0],
+      ['Flat Status', form.flatStatus],
+      ['Bedrooms', form.bedroomCount.trim()],
+      ['Bathrooms', form.bathroomCount.trim()],
+    ].filter(([, value]) => !value).map(([label]) => label);
+    if (missing.length > 0) {
+      Toast.show({ type: 'error', text1: 'Validation', text2: `Required: ${missing.join(', ')}` });
       return;
     }
     setSaving(true);
@@ -258,7 +270,7 @@ export default function AddFlatScreen() {
           {/* Row 1: Block + Floor + Flat Name */}
           <View style={styles.formRow}>
             <View style={{ flex: 1 }}>
-              <Text style={[styles.label, { color: subTextColor }]}>Block Name</Text>
+              <Text style={[styles.label, { color: subTextColor }]}>Block Name *</Text>
               <TextInput
                 style={[styles.formInput, { backgroundColor: inputBg, color: textColor, borderColor: borderCol }]}
                 value={form.blockName}
@@ -268,7 +280,7 @@ export default function AddFlatScreen() {
               />
             </View>
             <View style={{ flex: 1 }}>
-              <Text style={[styles.label, { color: subTextColor }]}>Floor</Text>
+              <Text style={[styles.label, { color: subTextColor }]}>Floor *</Text>
               <TextInput
                 style={[styles.formInput, { backgroundColor: inputBg, color: textColor, borderColor: borderCol }]}
                 value={form.floorName}

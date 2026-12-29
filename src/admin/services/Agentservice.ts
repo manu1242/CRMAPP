@@ -29,6 +29,7 @@ export interface DropdownItemResponse {
   data: {
     agentTypes: string[];
     commissionRules: string[];
+    roles?: string[];
   };
 }
 
@@ -159,6 +160,7 @@ export const AgentsService = {
             data: {
               agentTypes: res.data?.agentTypes || res.agentTypes || ['Commission', 'Salary', 'Hybrid'],
               commissionRules: res.data?.commissionRules || res.commissionRules || ['None (0% of sale)', 'Standard (2%)', 'Premium (3%)', 'Custom'],
+              roles: res.data?.roles || res.roles,
             },
           };
         }

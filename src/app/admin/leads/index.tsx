@@ -285,7 +285,7 @@ export default function LeadsScreen() {
       // 0 = unassigned only, > 0 = that agent's leads
       executiveId: assignee ? assignee.id : undefined,
       source: source || undefined,
-      projects: projects.length ? projects.join(',') : undefined,
+      projectFilters: projects.length ? projects : undefined,
       registrationFilters: registrations.length ? registrations : undefined,
       ownershipFilters: ownership ? [ownership] : undefined,
       ...quickFilterParams(quick),

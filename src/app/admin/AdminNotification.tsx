@@ -14,6 +14,7 @@ import {
 } from 'react-native';
 import { useRouter } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import Toast from 'react-native-toast-message';
 import Swipeable from 'react-native-gesture-handler/Swipeable';
 import {
     Bell,
@@ -42,6 +43,17 @@ import { NotificationItem, TodayTaskItem } from '../../authorization/models/Noti
 import { useBottomNavSpacing } from '../../hooks/useBottomNavSpacing';
 import { triggerHaptic } from '../../utils/haptics';
 import { hasNotificationDestination, navigateToNotification } from '../../utils/notificationNavigator';
+
+/** The server sends "No Contact" when the lead has no number: null then. */
+const dialable = (contact?: string | null) => {
+    const phone = (contact || '').replace(/[^0-9+]/g, '');
+    return /\d/.test(phone) ? phone : null;
+};
+
+const callLead = (phone: string) =>
+    Linking.openURL(`tel:${phone}`).catch(() =>
+        Toast.show({ type: 'error', text1: "Couldn't open the phone app", text2: phone })
+    );
 
 export default function AdminNotificationScreen() {
     const { width: SCREEN_WIDTH } = useWindowDimensions();
@@ -741,9 +753,9 @@ export default function AdminNotificationScreen() {
                                         borderTopColor: adminTheme.border,
                                     }}
                                 >
-                                    {task.contact && (
+                                    {dialable(task.contact) && (
                                         <TouchableOpacity
-                                            onPress={() => Linking.openURL(`tel:${task.contact}`).catch(() => { })}
+                                            onPress={() => callLead(dialable(task.contact)!)}
                                             style={{
                                                 flex: 1,
                                                 flexDirection: 'row',
@@ -764,8 +776,9 @@ export default function AdminNotificationScreen() {
 
                                     <TouchableOpacity
                                         onPress={() => {
-                                            if (task.leadId || task.encodedId) {
-                                                router.push(`/admin/leads/${task.encodedId || task.leadId}` as any);
+                                            // Lead details takes the plain number; encodedId is only for web links
+                                            if (task.leadId) {
+                                                router.push(`/admin/leads/${task.leadId}` as any);
                                             } else {
                                                 router.push('/admin/leads' as any);
                                             }

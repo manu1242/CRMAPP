@@ -783,11 +783,11 @@ export default function PropertiesScreen() {
                     {/* Image */}
                     <View style={[styles.cardImageWrap, { backgroundColor: inputBg }]}>
                       {(() => {
-                        const imageUri = PropertyService.getPropertyImageUri(item);
-                        if (imageUri) {
+                        const imageSource = PropertyService.getPropertyImageSource(item);
+                        if (imageSource) {
                           return (
                             <ExpoImage
-                              source={{ uri: imageUri }}
+                              source={imageSource}
                               style={styles.cardImage}
                               contentFit="cover"
                               cachePolicy="memory-disk"

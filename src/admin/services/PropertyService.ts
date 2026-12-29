@@ -40,7 +40,7 @@ export const PropertyService = {
     try {
       const response = await apiClient.get<any>(
         API_ENDPOINTS.PROPERTIES.GET_LIST,
-        { page: 1, pageSize: PAGE_SIZE },
+        { page: 1, pageSize: PAGE_SIZE, includeImages: false },
         { timeout: 30000 }
       );
       // Handle both { success: true, properties: [...] } and { success: true, data: [...] } formats
@@ -53,7 +53,7 @@ export const PropertyService = {
         for (let page = 2; all.length < totalCount && page <= MAX_PAGES; page++) {
           const next = await apiClient.get<any>(
             API_ENDPOINTS.PROPERTIES.GET_LIST,
-            { page, pageSize: PAGE_SIZE },
+            { page, pageSize: PAGE_SIZE, includeImages: false },
             { timeout: 30000 }
           );
           const items = extractList(next);
@@ -80,7 +80,7 @@ export const PropertyService = {
     } catch (err: any) {
       console.warn('[PropertyService] Primary /api/v1/properties failed, trying fallback...', err?.message);
       try {
-        const fallback = await apiClient.get<any>('/api/v1/properties/GetAllProperties', undefined, { timeout: 30000 });
+        const fallback = await apiClient.get<any>('/api/v1/properties/GetAllProperties', { includeImages: false }, { timeout: 30000 });
         if (fallback) {
           const list = fallback.properties || fallback.data;
           if (Array.isArray(list)) {
@@ -251,6 +251,18 @@ export const PropertyService = {
       return `${base}/api/v1/properties/${property.propertyId}/image`;
     }
     return null;
+  },
+
+  // Cover image for <Image>. Pictures on our own server are sent with the session, like every other API call.
+  getPropertyImageSource: (
+    property: Partial<PropertyItem | PropertyDetails> | null | undefined
+  ): { uri: string; headers?: Record<string, string> } | null => {
+    const uri = PropertyService.getPropertyImageUri(property);
+    if (!uri) return null;
+    const authorization = axiosInstance.defaults.headers.common['Authorization'];
+    return uri.startsWith(`${getApiUrl()}/`) && authorization
+      ? { uri, headers: { Authorization: String(authorization) } }
+      : { uri };
   },
 
   // Helper to resolve gallery upload photo URI directly

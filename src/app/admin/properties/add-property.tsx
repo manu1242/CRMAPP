@@ -35,6 +35,7 @@ import { photoLibraryAccess } from '../../../utils/photoLibraryAccess';
 import { useTheme } from '../../../contexts/ThemeContext';
 import { getAdminTheme } from '../../../theme/adminTheme';
 import { PropertyService } from '../../../admin/services/PropertyService';
+import { Pinpoint, PinpointPicker } from '../../../admin/components/PinpointPicker';
 import { ExecutiveItem } from '../../../admin/models/PropertyTypes';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import AsyncStorage from '@react-native-async-storage/async-storage';
@@ -79,6 +80,8 @@ export default function AddPropertyScreen() {
     price: '',
     purchaseType: 'Sale',
     assignedTo: '',
+    postalCode: '',
+    pinpoint: null as Pinpoint | null,
   });
   const [selectedImage, setSelectedImage] = useState<any>(null);
   const [imagePreviewUrl, setImagePreviewUrl] = useState<string | null>(null);
@@ -120,6 +123,10 @@ export default function AddPropertyScreen() {
         price: p.price ? p.price.toString() : '',
         purchaseType: p.purchaseType || 'Sale',
         assignedTo: p.assignedTo ? p.assignedTo.toString() : '',
+        postalCode: p.postalCode || '',
+        pinpoint: p.pinpointLatitude != null && p.pinpointLongitude != null
+          ? { latitude: Number(p.pinpointLatitude), longitude: Number(p.pinpointLongitude), address: p.pinpointAddress || '' }
+          : null,
       });
 
       // Load image preview if available
@@ -177,6 +184,19 @@ export default function AddPropertyScreen() {
       Toast.show({ type: 'error', text1: 'Validation Error', text2: 'Name, Builder and Location are required.' });
       return;
     }
+    const problem =
+      form.location.trim().length < 3 ? 'Location must be at least 3 characters.'
+      // Properties saved before the map have no pinpoint; the web lets those be edited without one
+      : !form.pinpoint && !isEditMode ? 'Select the property pinpoint on the map.'
+      : !(parseFloat(form.areaSqft) >= 1) ? 'Enter the Area (Sqft).'
+      : !(parseFloat(form.price) >= 1) ? 'Enter the Price.'
+      : !form.purchaseType ? 'Select the Purchase Type.'
+      : !form.assignedTo && executives.length > 0 ? 'Select the Assigned Executive.'
+      : null;
+    if (problem) {
+      Toast.show({ type: 'error', text1: 'Validation Error', text2: problem });
+      return;
+    }
 
     setSaving(true);
     const formData = new FormData();
@@ -188,6 +208,13 @@ export default function AddPropertyScreen() {
     formData.append('price', form.price);
     formData.append('purchaseType', form.purchaseType);
     formData.append('assignedTo', form.assignedTo);
+    formData.append('postalCode', form.postalCode.trim());
+    if (form.pinpoint) {
+      const { latitude, longitude, address } = form.pinpoint;
+      formData.append('pinpointLatitude', latitude.toFixed(7));
+      formData.append('pinpointLongitude', longitude.toFixed(7));
+      formData.append('pinpointAddress', (address || `${latitude.toFixed(6)}, ${longitude.toFixed(6)}`).slice(0, 1000));
+    }
 
     if (selectedImage) {
       if (Platform.OS === 'web') {
@@ -227,7 +254,7 @@ export default function AddPropertyScreen() {
     );
   }
 
-  const selectedExecName = executives.find((e) => e.userId.toString() === form.assignedTo)?.fullName || 'Unassigned';
+  const selectedExecName = executives.find((e) => e.userId.toString() === form.assignedTo)?.fullName || 'Select executive';
 
   return (
     <View style={[styles.container, { backgroundColor: bgColor }]}>
@@ -304,6 +331,33 @@ export default function AddPropertyScreen() {
               placeholderTextColor={subTextColor}
             />
           </View>
+
+          <Text style={[styles.label, { color: subTextColor }]}>Pincode</Text>
+          <View style={[styles.inputWrap, { backgroundColor: inputBg, borderColor: borderCol }]}>
+            <MapPin size={16} color={subTextColor} />
+            <TextInput
+              style={[styles.textInput, { color: textColor }]}
+              value={form.postalCode}
+              onChangeText={(t) => setForm({ ...form, postalCode: t })}
+              placeholder="e.g. 500001"
+              placeholderTextColor={subTextColor}
+              keyboardType="number-pad"
+              maxLength={12}
+            />
+          </View>
+
+          <PinpointPicker
+            required={!isEditMode}
+            value={form.pinpoint}
+            searchHint={form.location}
+            postalCode={form.postalCode}
+            onChange={(pinpoint, place) => setForm((prev) => ({
+              ...prev,
+              pinpoint,
+              location: prev.location.trim() ? prev.location : place?.displayName ?? '',
+              postalCode: place?.postalCode?.slice(0, 12) || prev.postalCode,
+            }))}
+          />
         </View>
 
         {/* ── Section: Pricing & Area ── */}
@@ -312,7 +366,7 @@ export default function AddPropertyScreen() {
 
           <View style={styles.twoCol}>
             <View style={{ flex: 1 }}>
-              <Text style={[styles.label, { color: subTextColor }]}>Area (Sqft)</Text>
+              <Text style={[styles.label, { color: subTextColor }]}>Area (Sqft) *</Text>
               <View style={[styles.inputWrap, { backgroundColor: inputBg, borderColor: borderCol }]}>
                 <Maximize2 size={16} color={subTextColor} />
                 <TextInput
@@ -326,7 +380,7 @@ export default function AddPropertyScreen() {
               </View>
             </View>
             <View style={{ flex: 1 }}>
-              <Text style={[styles.label, { color: subTextColor }]}>Price (₹)</Text>
+              <Text style={[styles.label, { color: subTextColor }]}>Price (₹) *</Text>
               <View style={[styles.inputWrap, { backgroundColor: inputBg, borderColor: borderCol }]}>
                 <IndianRupee size={16} color={subTextColor} />
                 <TextInput
@@ -349,7 +403,7 @@ export default function AddPropertyScreen() {
           <View style={styles.twoCol}>
             {/* Purchase Type Inline Dropdown */}
             <View style={{ flex: 1, zIndex: 20 }}>
-              <Text style={[styles.label, { color: subTextColor }]}>Purchase Type</Text>
+              <Text style={[styles.label, { color: subTextColor }]}>Purchase Type *</Text>
               <TouchableOpacity
                 style={[
                   styles.inputWrap,
@@ -385,7 +439,7 @@ export default function AddPropertyScreen() {
 
             {/* Assigned Executive Inline Dropdown */}
             <View style={{ flex: 1, zIndex: 10 }}>
-              <Text style={[styles.label, { color: subTextColor }]}>Assigned Executive</Text>
+              <Text style={[styles.label, { color: subTextColor }]}>Assigned Executive *</Text>
               <TouchableOpacity
                 style={[
                   styles.inputWrap,
@@ -406,13 +460,6 @@ export default function AddPropertyScreen() {
               {isExecOpen && (
                 <View style={[styles.inlineDropdown, { backgroundColor: cardBg, borderColor: borderCol, maxHeight: 200 }]}>
                   <ScrollView showsVerticalScrollIndicator={false} nestedScrollEnabled={true}>
-                    <TouchableOpacity
-                      style={[styles.dropdownItem, { backgroundColor: form.assignedTo === '' ? (isDark ? '#334155' : '#f1f5f9') : 'transparent' }]}
-                      onPress={() => { setForm({ ...form, assignedTo: '' }); setExecOpen(false); }}
-                    >
-                      <Text style={{ color: textColor, fontSize: 13, fontWeight: form.assignedTo === '' ? '600' : '400' }}>Unassigned</Text>
-                      {form.assignedTo === '' && <Check size={14} color={brandCol} />}
-                    </TouchableOpacity>
                     {executives.map((exec) => (
                       <TouchableOpacity
                         key={exec.userId}

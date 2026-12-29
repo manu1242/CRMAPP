@@ -20,6 +20,8 @@ export interface LeadItem {
   /** Web "Interested project" column (project name by the web rule) and the project's location */
   interestedProject?: string | null;
   interestedProjectLocation?: string | null;
+  /** Name to filter by when the project is tapped (missing on older servers = interestedProject) */
+  interestedProjectFilter?: string | null;
   leadRegistrationStatus?: string;
   assignedToAgentId?: number;
   assignedToAgentName?: string;
@@ -83,14 +85,14 @@ export interface LeadQueryParams {
   sortDir?: string;
   /** 'new' | 'converted' — web KPI quick filters */
   quick?: string;
-  /** Comma-separated interested-project names (web project filter pills) */
-  projects?: string;
   /** 'sitevisits' — web "Site visits done" KPI card */
   kpiFilter?: string;
   /** 'duplicates' — leads that share a phone number */
   quickFilter?: string;
   /** Web multi-select filters (sent as repeated query parameters) */
   registrationFilters?: string[];
+  /** Interested-project names (web project filter pills) */
+  projectFilters?: string[];
   ownershipFilters?: string[];
 }
 

@@ -25,6 +25,20 @@ import {
 } from 'lucide-react-native';
 import { profileService, EditProfilePayload } from '../../../../admin/services/profileService';
 
+// Required in the web profile form (Views/Profile/Index.cshtml)
+const REQUIRED_FIELDS: [keyof EditProfilePayload, string][] = [
+  ['firstName', 'First Name'],
+  ['lastName', 'Last Name'],
+  ['email', 'Email'],
+  ['phoneNumber', 'Phone Number'],
+  ['location', 'Location'],
+  ['address', 'Address'],
+  ['city', 'City'],
+  ['state', 'State'],
+  ['country', 'Country'],
+  ['postalCode', 'Postal Code'],
+];
+
 export default function EditProfileScreen() {
   const router = useRouter();
   const { isDark } = useTheme();
@@ -45,6 +59,7 @@ export default function EditProfileScreen() {
     lastName: '',
     email: '',
     phoneNumber: '',
+    location: '',
     address: '',
     city: '',
     state: '',
@@ -63,6 +78,7 @@ export default function EditProfileScreen() {
             lastName: d.lastName || '',
             email: d.email || '',
             phoneNumber: d.phone || '',
+            location: d.location || '',
             address: d.address || '',
             city: d.city || '',
             state: d.state || '',
@@ -80,11 +96,12 @@ export default function EditProfileScreen() {
   }, []);
 
   const handleSave = async () => {
-    if (!form.email) {
+    const missing = REQUIRED_FIELDS.filter(([key]) => !form[key]?.trim()).map(([, label]) => label);
+    if (missing.length > 0) {
       Toast.show({
         type: 'error',
         text1: 'Validation Error',
-        text2: 'Email address is required.',
+        text2: `Required: ${missing.join(', ')}`,
       });
       return;
     }
@@ -210,7 +227,7 @@ export default function EditProfileScreen() {
                 <View style={{ flexDirection: 'row', gap: 10 }}>
                   <View style={{ flex: 1 }}>
                     <Text style={{ fontSize: 12, fontWeight: '600', color: subTextColor, marginBottom: 4 }}>
-                      First Name
+                      First Name *
                     </Text>
                     <TextInput
                       style={{
@@ -232,7 +249,7 @@ export default function EditProfileScreen() {
 
                   <View style={{ flex: 1 }}>
                     <Text style={{ fontSize: 12, fontWeight: '600', color: subTextColor, marginBottom: 4 }}>
-                      Last Name
+                      Last Name *
                     </Text>
                     <TextInput
                       style={{
@@ -278,7 +295,7 @@ export default function EditProfileScreen() {
 
                 <View>
                   <Text style={{ fontSize: 12, fontWeight: '600', color: subTextColor, marginBottom: 4 }}>
-                    Phone Number
+                    Phone Number *
                   </Text>
                   <TextInput
                     style={{
@@ -317,7 +334,29 @@ export default function EditProfileScreen() {
 
                 <View>
                   <Text style={{ fontSize: 12, fontWeight: '600', color: subTextColor, marginBottom: 4 }}>
-                    Address
+                    Location / Position *
+                  </Text>
+                  <TextInput
+                    style={{
+                      height: 42,
+                      borderRadius: 8,
+                      borderWidth: 1,
+                      borderColor: borderCol,
+                      paddingHorizontal: 12,
+                      color: textColor,
+                      backgroundColor: bgColor,
+                      fontSize: 13,
+                    }}
+                    placeholder="e.g. Hyderabad"
+                    placeholderTextColor={subTextColor}
+                    value={form.location}
+                    onChangeText={(val) => setForm({ ...form, location: val })}
+                  />
+                </View>
+
+                <View>
+                  <Text style={{ fontSize: 12, fontWeight: '600', color: subTextColor, marginBottom: 4 }}>
+                    Address *
                   </Text>
                   <TextInput
                     style={{
@@ -340,7 +379,7 @@ export default function EditProfileScreen() {
                 <View style={{ flexDirection: 'row', gap: 10 }}>
                   <View style={{ flex: 1 }}>
                     <Text style={{ fontSize: 12, fontWeight: '600', color: subTextColor, marginBottom: 4 }}>
-                      City
+                      City *
                     </Text>
                     <TextInput
                       style={{
@@ -362,7 +401,7 @@ export default function EditProfileScreen() {
 
                   <View style={{ flex: 1 }}>
                     <Text style={{ fontSize: 12, fontWeight: '600', color: subTextColor, marginBottom: 4 }}>
-                      State
+                      State *
                     </Text>
                     <TextInput
                       style={{
@@ -386,7 +425,7 @@ export default function EditProfileScreen() {
                 <View style={{ flexDirection: 'row', gap: 10 }}>
                   <View style={{ flex: 1 }}>
                     <Text style={{ fontSize: 12, fontWeight: '600', color: subTextColor, marginBottom: 4 }}>
-                      Country
+                      Country *
                     </Text>
                     <TextInput
                       style={{
@@ -408,7 +447,7 @@ export default function EditProfileScreen() {
 
                   <View style={{ flex: 1 }}>
                     <Text style={{ fontSize: 12, fontWeight: '600', color: subTextColor, marginBottom: 4 }}>
-                      Postal Code
+                      Postal Code *
                     </Text>
                     <TextInput
                       style={{

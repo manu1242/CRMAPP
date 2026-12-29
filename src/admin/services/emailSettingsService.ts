@@ -5,12 +5,20 @@ export interface GetEmailSettingsResponse {
   success: boolean;
   isConfigured: boolean;
   email: string;
-  password: string;
+  notificationEmail: string;
+  smtpHost: string;
+  smtpPort: number;
+  enableSsl: boolean;
 }
 
 export interface SaveSmtpPayload {
   email: string;
+  /** Blank keeps the saved password. */
   password: string;
+  notificationEmail: string;
+  smtpHost: string;
+  smtpPort: number;
+  enableSsl: boolean;
 }
 
 export interface SaveSmtpResponse {
@@ -36,7 +44,7 @@ export interface TestEmailResponse {
 
 export const emailSettingsService = {
   /**
-   * 1. Get Email Configuration (returns email and password)
+   * 1. Get Email Configuration (the password is never returned)
    */
   getSmtpSettings: async (): Promise<GetEmailSettingsResponse> => {
     return await apiClient.get<GetEmailSettingsResponse>(
@@ -45,7 +53,7 @@ export const emailSettingsService = {
   },
 
   /**
-   * 2. Save Email Configuration ({ email, password })
+   * 2. Save Email Configuration 
    */
   saveSmtpSettings: async (payload: SaveSmtpPayload): Promise<SaveSmtpResponse> => {
     return await apiClient.post<SaveSmtpResponse>(

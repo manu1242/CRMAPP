@@ -55,11 +55,23 @@ export interface InvoiceItemCreateInput {
   amount: number;
 }
 
+/** An instalment of a booking that has no invoice yet. */
+export interface BookingMilestone {
+  installmentId: number;
+  installmentNumber: number;
+  milestoneName: string;
+  amount: number;
+  dueDate: string;
+  status: string;
+}
+
 export interface InvoiceGenerateInput {
   bookingId: number;
   invoiceNumber?: string | null;
   invoiceDate?: string | null;
   amount: number;
+  /** GST percent. Left out, the server uses the GST rate from the settings. */
+  taxRate?: number;
   taxAmount?: number | null;
   totalAmount?: number | null;
   dueDate: string;
